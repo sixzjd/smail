@@ -43,17 +43,23 @@ const r2Service = {
 	async getObj(c, key) {
 		const storageType = await this.storageType(c);
 
-		if (storageType === 'KV') {
-			return await kvObjService.getObj(c, key);
-		}
-
-		if (storageType === 'R2') {
-			return await c.env.r2.get(key);
-		}
-
 		if (storageType === 'S3') {
-			return await s3Service.getObj(c, key);
+			const object = await s3Service.getObj(c, key);
+			if (object) return object;
 		}
+		if (c.env.r2) {
+			const object = await c.env.r2.get(key);
+			if (object) {
+				const headers = new Headers();
+				const { contentType, cacheControl } = object.httpMetadata || {};
+				headers.set('Content-Type', contentType || 'application/octet-stream');
+				if (cacheControl) headers.set('Cache-Control', cacheControl);
+				headers.set('Content-Length', String(object.size));
+				return new Response(object.body, { headers });
+			}
+		}
+		// Objects written before an R2/S3 migration can still reside in KV.
+		return c.env.kv ? kvObjService.getObj(c, key) : null;
 	},
 
 	async delete(c, key) {

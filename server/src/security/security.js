@@ -11,10 +11,9 @@ import app from '../hono.js';
 const exclude = [
 	'/api/login',
 	'/api/register',
-	'/api/oss',
+	'/api/oss/',
 	'/api/setting/websiteConfig',
 	'/api/webhooks',
-	'/api/init',
 	'/api/public/genToken',
 	'/api/telegram',
 	'/api/oauth',
@@ -41,6 +40,8 @@ const requirePerms = [
 	'/api/role/tree',
 	'/api/role/set',
 	'/api/role/setDefault',
+	'/api/allEmail/detail',
+	'/api/allEmail/attachment',
 	'/api/allEmail/list',
 	'/api/allEmail/delete',
 	'/api/allEmail/batchDelete',
@@ -85,7 +86,7 @@ const premKey = {
 	'user:set-status': ['/api/user/setStatus', '/api/user/restore'],
 	'user:set-type': ['/api/user/setType'],
 	'user:delete': ['/api/user/delete','/api/user/deleteAccount'],
-	'all-email:query': ['/api/allEmail/list','/api/allEmail/latest'],
+	'all-email:query': ['/api/allEmail/list','/api/allEmail/latest','/api/allEmail/detail','/api/allEmail/attachment'],
 	'all-email:delete': ['/api/allEmail/delete','/api/allEmail/batchDelete'],
 	'setting:query': ['/api/setting/query'],
 	'setting:set': ['/api/setting/set', '/api/setting/setBackground','/api/setting/deleteBackground','/api/setting/setBlacklist'],
@@ -116,7 +117,7 @@ app.use('*', async (c, next) => {
 
 		const userPublicToken = await c.env.kv.get(KvConst.PUBLIC_KEY);
 		const publicToken = c.req.header(constant.TOKEN_HEADER);
-		if (publicToken !== userPublicToken) {
+		if (!userPublicToken || publicToken !== userPublicToken) {
 			throw new BizError(t('publicTokenFail'), 401);
 		}
 		return await next();
@@ -136,9 +137,13 @@ app.use('*', async (c, next) => {
 	}
 
 	const { userId, token } = result;
-	const authInfo = await c.env.kv.get(KvConst.AUTH_INFO + userId, { type: 'json' });
+	const [authInfo, current] = await Promise.all([
+		c.env.kv.get(KvConst.AUTH_INFO + userId, { type: 'json' }),
+		c.env.db.prepare('SELECT session_version FROM user WHERE user_id = ? AND is_del = 0 AND status = 0')
+			.bind(userId).first()
+	]);
 
-	if (!authInfo) {
+	if (!authInfo || !current || current.session_version !== (result.sessionVersion ?? 0)) {
 		throw new BizError(t('authExpired'), 401);
 	}
 
@@ -175,6 +180,7 @@ app.use('*', async (c, next) => {
 		await c.env.kv.put(KvConst.AUTH_INFO + userId, JSON.stringify(authInfo), { expirationTtl: constant.TOKEN_EXPIRE });
 	}
 
+	c.set('sessionToken', token);
 	c.set('user',authInfo.user)
 
 	return await next();

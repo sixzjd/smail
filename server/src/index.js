@@ -1,7 +1,8 @@
 // smail - Cloudflare Workers entry point
 import app from './routes.js';
 import { email } from './modules/email/email.js';
-import kvObjService from './service/kv-obj-service.js';
+import r2Service from './service/r2-service.js';
+import constant from './const/constant.js';
 import userService from './service/user-service.js';
 import verifyRecordService from './service/verify-record-service.js';
 import emailService from './service/email-service.js';
@@ -93,9 +94,11 @@ export default {
 			return await clientAutoconfig(req, url, env);
 		}
 
-		// Serve static files / attachments from KV
-		if (['/static/', '/attachments/'].some(p => url.pathname.startsWith(p))) {
-			return await kvObjService.toObjResp({ env }, url.pathname.substring(1));
+		if (url.pathname.startsWith('/' + constant.BACKGROUND_PREFIX)) {
+			return await r2Service.getObj({ env }, url.pathname.slice(1)) || new Response(null, { status: 404 });
+		}
+		if (url.pathname.startsWith('/attachments/') || url.pathname.startsWith('/static/')) {
+			return new Response(null, { status: 404 });
 		}
 
 		// API requests go through Hono app

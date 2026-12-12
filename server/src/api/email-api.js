@@ -2,6 +2,7 @@ import app from '../hono.js';
 import emailService from '../service/email-service.js';
 import result from '../model/result.js';
 import userContext from '../security/user-context.js';
+import clientService from '../service/client-service.js';
 import attService from '../service/att-service.js';
 
 app.get('/api/email/list', async (c) => {
@@ -31,15 +32,7 @@ app.post('/api/email/send', async (c) => {
 
 app.get('/api/email/detail', async (c) => {
 	const emailId = Number(c.req.query('emailId'));
-	const curUser = userContext.getUser(c);
-	const emailRow = await emailService.selectById(c, emailId);
-	if (!emailRow) {
-		return c.json(result.ok(null));
-	}
-	if (emailRow.userId !== curUser.userId && curUser.email !== c.env.admin) {
-		return c.json(result.ok(null));
-	}
-	await emailService.emailAddAtt(c, [emailRow]);
+	const emailRow = await clientService.getEmail(c, emailId, userContext.getUserId(c));
 	return c.json(result.ok(emailRow));
 });
 

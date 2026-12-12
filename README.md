@@ -321,6 +321,7 @@ smail/
 │   └── vite.config.js              # Vite 配置 (PWA + 别名 + 构建)
 │
 ├── server/                         # ── 后端 (Hono on Workers) ──
+│   ├── scripts/init-db.mjs         # 初始化与升级 D1
 │   ├── src/
 │   │   ├── index.js                # Workers 入口 (fetch/email/scheduled)
 │   │   ├── routes.js               # 路由注册 (18 个 API 模块)
@@ -341,7 +342,6 @@ smail/
 │   │   │   ├── reg-key-api.js      #   注册密钥
 │   │   │   ├── oauth-api.js        #   OAuth 登录
 │   │   │   ├── public-api.js       #   公开 API (Token 认证)
-│   │   │   ├── init-api.js         #   初始化
 │   │   │   └── telegram-api.js     #   Telegram Webhook
 │   │   ├── service/                # 业务逻辑层 (20 个服务)
 │   │   │   ├── email-service.js    #   邮件核心逻辑 (收发/搜索/批量)
@@ -418,63 +418,23 @@ smail/
 
 ## 本地开发
 
-### 环境要求
-
-- **Node.js** >= 18
-- **npm**
-
-### 1. 克隆项目
+使用 Node.js 24 和 npm。在仓库根目录安装依赖。
 
 ```bash
-git clone <repo-url> smail
+git clone https://github.com/sixzjd/smail.git
 cd smail
+npm install
+npm ci --prefix server
+npm ci --prefix web
 ```
 
-### 2. 安装依赖
+在 `wrangler.local.toml` 中指定本地邮箱域名和管理员地址，根目录的 `.dev.vars` 使用独立的本地 `jwt_secret`。首次初始化会打印初始密码文件的路径。
 
 ```bash
-# 前端依赖
-cd web && npm install && cd ..
-
-# 后端依赖
-cd server && npm install && cd ..
+npm run build
+npm run db:init -- --local --config wrangler.local.toml
+npx wrangler dev --config wrangler.local.toml
 ```
-
-### 3. 配置环境变量
-
-复制 `.env.example` 并按需修改：
-
-```bash
-cp .env.example .env
-```
-
-| 变量 | 说明 | 默认值 |
-|------|------|--------|
-| `PORT` | 开发服务端口 | `8787` |
-| `DOMAIN` | 邮箱域名（用于收件） | `localhost` |
-| `ADMIN` | 管理员邮箱地址 | `admin@localhost` |
-| `JWT_SECRET` | JWT 签名密钥（**生产环境必须修改**） | `smail-secret-change-me-in-production` |
-| `SMTP_HOST` | SMTP 服务器（可选） | — |
-| `SMTP_PORT` | SMTP 端口 | `587` |
-| `SMTP_USER` | SMTP 用户名 | — |
-| `SMTP_PASS` | SMTP 密码 | — |
-
-### 4. 启动开发服务器
-
-```bash
-# 在项目根目录执行
-npx wrangler dev
-```
-
-本地开发模式下：
-- **D1** → `data/db/smail.db` (本地 SQLite)
-- **KV** → `data/cache/kv-store.json` (JSON 文件模拟)
-- **R2** → `data/storage/` (文件系统模拟)
-- 前端通过 Workers Assets 代理，支持热更新
-
-### 5. 首次初始化
-
-访问 `http://localhost:8787` 后，系统会引导完成数据库初始化（创建表结构、默认设置、管理员账户）。
 
 ## 部署指南
 
@@ -486,7 +446,7 @@ npx wrangler dev
 
 1. 拥有 Cloudflare 账户并已安装 [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/)
 2. 已绑定自定义域名到 Cloudflare
-3. 已创建 D1 数据库、KV 命名空间、R2 存储桶
+3. 已创建 D1 数据库、KV 命名空间，按需创建私有 R2 存储桶
 
 ### 1. 配置 wrangler.toml
 
@@ -536,34 +496,25 @@ run_worker_first = true
 [vars]
 domain = ["your-domain.com"]           # 邮箱域名列表
 admin = "admin@your-domain.com"        # 管理员邮箱
-jwt_secret = "<your-strong-secret>"    # JWT 密钥（务必修改）
+
 ```
 
-### 2. 构建前端
+### 2. 初始化与发布
+
+先安装上面的依赖。替换仓库中的域名、管理员邮箱和资源绑定，按需修改客户端主机名。使用私有 R2 存储桶，或移除 R2 绑定并使用 KV。保留原来的静态资源配置和定时任务。
 
 ```bash
-cd web && npx vite build --mode release && cd ..
+npx wrangler login
+npm run db:init
+npx wrangler secret put jwt_secret
+npm run deploy:all
 ```
 
-构建产物输出到 `web/dist/`，由 Workers Assets 边缘托管。
+首次运行会创建管理员，将随机密码写入本机私有文件并打印路径。生产密钥通过 Wrangler 交互式输入。已有实例升级时先运行数据库初始化，再执行部署，沿用现有账号和密钥。个人设置中改密会退出所有设备。
 
-### 3. 部署到 Cloudflare
+### 3. 验证收发
 
-```bash
-npx wrangler deploy
-```
-
-### 4. 初始化数据库
-
-部署完成后，访问你的域名，系统会引导完成初始化。
-
-### 5. 配置邮件收发（可选）
-
-**收件**：在 Cloudflare Dashboard → Email → Email Routing 中，将域名的 MX 记录指向 Workers，并配置 Email Worker 触发器。
-
-**发件**：
-- **方式 A**：启用 Cloudflare Email（在 wrangler.toml 中取消 `[[send_email]]` 注释）
-- **方式 B**：配置 Resend API Token（在系统设置中按域名配置）
+在 Cloudflare Email Routing 中确认域名 DNS 记录和指向该 Worker 的收件规则。站外发件可选已验证域名的 Resend，或已启用的 Cloudflare Email 发件绑定。用外部邮箱发来带附件的邮件，确认能下载，再回复并核实投递。客户端连接还需单独部署下方的 bridge。
 
 ## 第三方客户端（IMAP / SMTP）
 

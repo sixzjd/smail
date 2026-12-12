@@ -25,6 +25,7 @@
           <span class="field-label">{{ $t('password') }}</span>
           <div class="field-value">
             <s-button type="primary" size="sm" @click="pwdShow = true">{{ $t('changePwdBtn') }}</s-button>
+            <s-button size="sm" :loading="revoking" @click="signOutEverywhere">{{ $t('logoutAllDevices') }}</s-button>
           </div>
         </div>
       </div>
@@ -55,6 +56,7 @@
     <!-- Change Password Modal -->
     <s-modal v-model="pwdShow" :title="$t('changePassword')" size="sm">
       <div class="pwd-form">
+        <p>{{ $t('passwordSignOutNote') }}</p>
         <s-input type="password" :placeholder="$t('newPassword')" v-model="form.password" />
         <s-input type="password" :placeholder="$t('confirmPassword')" v-model="form.newPwd" />
         <s-button type="primary" block :loading="setPwdLoading" @click="submitPwd">{{ $t('save') }}</s-button>
@@ -65,7 +67,7 @@
 
 <script setup>
 import {reactive, ref, computed, defineOptions} from 'vue'
-import {resetPassword, userDelete} from "@/request/my.js";
+import {resetPassword, userDelete, logoutAllDevices} from "@/request/my.js";
 import {useUserStore} from "@/store/user.js";
 import router from "@/router/index.js";
 import {accountSetName} from "@/request/account.js";
@@ -157,6 +159,24 @@ const deleteConfirm = async () => {
 }
 
 
+const revoking = ref(false)
+
+function returnToLogin() {
+  localStorage.removeItem('token')
+  return router.replace('/login')
+}
+
+async function signOutEverywhere() {
+  if (revoking.value || !await confirm(t('logoutAllConfirm'), t('logoutAllDevices'))) return
+  revoking.value = true
+  try {
+    await logoutAllDevices()
+    await returnToLogin()
+  } finally {
+    revoking.value = false
+  }
+}
+
 function submitPwd() {
 
   if (!form.password) {
@@ -176,7 +196,8 @@ function submitPwd() {
 
   setPwdLoading.value = true
   resetPassword(form.password).then(() => {
-    toast(t('saveSuccessMsg'), 'success')
+    toast(t('passwordChangedSignIn'), 'success')
+    returnToLogin()
     pwdShow.value = false
     setPwdLoading.value = false
     form.password = ''
@@ -257,6 +278,7 @@ function submitPwd() {
 }
 
 .field-value {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 10px;

@@ -1,4 +1,13 @@
 const en = {
+	sendInvalidRequest: "The message contains an invalid field.",
+	sendInvalidFile: "An attachment has an invalid name, content type, or encoding.",
+	sendAttachmentSize: "Combined attachments and inline images must fit within 20 MiB.",
+	sendBodySize: "The message body must fit within 1 MiB.",
+	sendRecipientLimit: "Choose between 1 and 50 recipients.",
+	sendPayloadConflict: "This send request already belongs to a different version of the message. Check Sent before starting a new message.",
+	sendUnconfirmed: "Delivery is unconfirmed. Keep this draft and check the status again.",
+	sendRejected: "The provider rejected this message. Review it and try again.",
+	fileNotExist: "An inline attachment is no longer available.",
 	IncorrectPwd: 'Incorrect password',
 	addAccountDisabled: 'Add Email Address feature is disabled',
 	regDisabled: 'Sign up is disabled',

@@ -321,6 +321,7 @@ smail/
 │   └── vite.config.js              # Vite config (PWA + aliases + build)
 │
 ├── server/                         # ── Backend (Hono on Workers) ──
+│   ├── scripts/init-db.mjs         # Initialize and migrate D1
 │   ├── src/
 │   │   ├── index.js                # Workers entry (fetch/email/scheduled)
 │   │   ├── routes.js               # Route registration (18 API modules)
@@ -341,7 +342,6 @@ smail/
 │   │   │   ├── reg-key-api.js      #   Registration keys
 │   │   │   ├── oauth-api.js        #   OAuth login
 │   │   │   ├── public-api.js       #   Public API (Token auth)
-│   │   │   ├── init-api.js         #   Initialization
 │   │   │   └── telegram-api.js     #   Telegram Webhook
 │   │   ├── service/                # Business logic layer (20 services)
 │   │   │   ├── email-service.js    #   Email core logic (send/receive/search/batch)
@@ -418,63 +418,23 @@ smail/
 
 ## Local Development
 
-### Prerequisites
-
-- **Node.js** >= 18
-- **npm**
-
-### 1. Clone the Project
+Use Node.js 24 and npm. Run these commands from the repository root.
 
 ```bash
-git clone <repo-url> smail
+git clone https://github.com/sixzjd/smail.git
 cd smail
+npm install
+npm ci --prefix server
+npm ci --prefix web
 ```
 
-### 2. Install Dependencies
+Set the mail domain and administrator address in `wrangler.local.toml`. Use a separate local `jwt_secret` in `.dev.vars`. The first initialization prints the path to a private password file.
 
 ```bash
-# Frontend dependencies
-cd web && npm install && cd ..
-
-# Backend dependencies
-cd server && npm install && cd ..
+npm run build
+npm run db:init -- --local --config wrangler.local.toml
+npx wrangler dev --config wrangler.local.toml
 ```
-
-### 3. Configure Environment Variables
-
-Copy `.env.example` and modify as needed:
-
-```bash
-cp .env.example .env
-```
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `PORT` | Development server port | `8787` |
-| `DOMAIN` | Mail domain (for receiving) | `localhost` |
-| `ADMIN` | Admin email address | `admin@localhost` |
-| `JWT_SECRET` | JWT signing key (**must change in production**) | `smail-secret-change-me-in-production` |
-| `SMTP_HOST` | SMTP server (optional) | — |
-| `SMTP_PORT` | SMTP port | `587` |
-| `SMTP_USER` | SMTP username | — |
-| `SMTP_PASS` | SMTP password | — |
-
-### 4. Start Development Server
-
-```bash
-# Run from project root
-npx wrangler dev
-```
-
-In local development mode:
-- **D1** → `data/db/smail.db` (local SQLite)
-- **KV** → `data/cache/kv-store.json` (JSON file simulation)
-- **R2** → `data/storage/` (filesystem simulation)
-- Frontend proxied via Workers Assets with hot reload support
-
-### 5. First-time Initialization
-
-After visiting `http://localhost:8787`, the system will guide you through database initialization (creating table structure, default settings, admin account).
 
 ## Deployment Guide
 
@@ -486,7 +446,7 @@ After visiting `http://localhost:8787`, the system will guide you through databa
 
 1. Have a Cloudflare account with [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/) installed
 2. Custom domain bound to Cloudflare
-3. Created D1 database, KV namespace, R2 bucket
+3. Created D1 database, KV namespace and optionally a private R2 bucket
 
 ### 1. Configure wrangler.toml
 
@@ -536,34 +496,25 @@ run_worker_first = true
 [vars]
 domain = ["your-domain.com"]           # Mail domain list
 admin = "admin@your-domain.com"        # Admin email
-jwt_secret = "<your-strong-secret>"    # JWT secret (must change)
+
 ```
 
-### 2. Build Frontend
+### 2. Initialize and publish
+
+Install the dependencies above. Replace the domain, administrator address, resource bindings and any client hostnames. Use a private R2 bucket or remove the R2 binding for KV storage. Keep the existing asset settings and scheduled triggers.
 
 ```bash
-cd web && npx vite build --mode release && cd ..
+npx wrangler login
+npm run db:init
+npx wrangler secret put jwt_secret
+npm run deploy:all
 ```
 
-Build output goes to `web/dist/`, edge-hosted by Workers Assets.
+The first run creates the configured administrator and prints the path to a private file holding the generated password. Enter the production signing secret at the Wrangler prompt. For upgrades, run database initialization before deployment and keep the existing account and signing secret. Changing your password signs out all devices.
 
-### 3. Deploy to Cloudflare
+### 3. Verify mail delivery
 
-```bash
-npx wrangler deploy
-```
-
-### 4. Initialize Database
-
-After deployment, visit your domain and the system will guide you through initialization.
-
-### 5. Configure Email Sending/Receiving (Optional)
-
-**Receiving**: In Cloudflare Dashboard → Email → Email Routing, point your domain's MX records to Workers and configure the Email Worker trigger.
-
-**Sending**:
-- **Option A**: Enable Cloudflare Email (uncomment `[[send_email]]` in wrangler.toml)
-- **Option B**: Configure Resend API Token (configure per-domain in system settings)
+Check DNS and the rule pointing to your Worker in Cloudflare Email Routing. For external delivery, configure a verified Resend domain or an enabled Cloudflare Email sending binding. Send a message with a file from an external mailbox, download it, then reply and confirm delivery. Mail apps also require the bridge described below.
 
 ## Third-party Clients (IMAP / SMTP)
 

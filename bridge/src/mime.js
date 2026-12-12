@@ -115,7 +115,7 @@ function attachmentNode(att) {
 		filename,
 		contentId: att.contentId,
 		content: Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content || ''),
-		disposition: 'attachment',
+		disposition: att.contentId ? 'inline' : 'attachment',
 	};
 }
 
@@ -138,7 +138,7 @@ export function buildMessage({
 	html = '',
 	attachments = [],
 } = {}) {
-	const attachmentList = (attachments || []).filter(att => att && att.content && att.content.length);
+	const attachmentList = (attachments || []).filter(att => att && att.content != null);
 
 	// 正文：有纯文本和 HTML 时用 multipart/alternative
 	let bodyNode;
@@ -331,7 +331,7 @@ export function buildStructure(rootNode, parts) {
 			type,
 			subtype,
 			params,
-			null, // body-fld-id
+			node.contentId ? `<${node.contentId}>` : null, // body-fld-id
 			null, // body-fld-desc
 			'BASE64', // body-fld-enc
 			part ? part.size : 0,

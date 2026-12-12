@@ -1,7 +1,7 @@
 import http from '@/axios/index.js';
 
 export function emailList(accountId, allReceive, emailId, timeSort, size, type) {
-    return http.get('/email/list', {params: {accountId, allReceive, emailId, timeSort, size, type}})
+    return http.get('/email/list', {params: {accountId, allReceive, emailId, timeSort, size, type, preview: 1, includeMeta: emailId ? 0 : 1}})
 }
 
 export function emailDelete(emailIds) {
@@ -9,7 +9,7 @@ export function emailDelete(emailIds) {
 }
 
 export function emailLatest(emailId, accountId, allReceive) {
-    return http.get('/email/latest', {params: {emailId, accountId, allReceive}, noMsg: true, timeout: 10 * 1000})
+    return http.get('/email/latest', {params: {emailId, accountId, allReceive, preview: 1}, noMsg: true, timeout: 10 * 1000})
 }
 
 export function emailRead(emailIds, targetUnread) {
@@ -18,17 +18,12 @@ export function emailRead(emailIds, targetUnread) {
     return http.put('/email/read', body)
 }
 
-export function emailDetail(emailId) {
-    return http.get('/email/detail', {params: {emailId}})
+export function emailDetail(emailId, adminView = false) {
+    return http.get(adminView ? '/allEmail/detail' : '/email/detail', {params: {emailId}})
 }
 
-export function emailSend(form,progress) {
-    return http.post('/email/send', form,{
-        onUploadProgress: (e) => {
-            progress(e)
-        },
-        noMsg: true
-    })
+export function emailSend(form, onUploadProgress) {
+    return http.post('/email/send', form, { onUploadProgress, noMsg: true, timeout: 120000 })
 }
 
 export function emailRestore(emailIds) {

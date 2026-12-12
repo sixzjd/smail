@@ -1,6 +1,6 @@
 <template>
   <div class="compose-overlay" v-show="show">
-    <div class="compose-box">
+    <div class="compose-box" role="dialog" aria-modal="true" :aria-label="t('compose')">
       <!-- Header -->
       <div class="compose-header">
         <div class="compose-header-left">
@@ -10,20 +10,21 @@
           <span class="compose-sender-name">{{ form.name }}</span>
           <span class="compose-sender-email">&lt;{{ form.sendEmail }}&gt;</span>
         </div>
-        <button class="compose-close" @click="close" aria-label="Close">
+        <button class="compose-close" :disabled="busy" @click="close" :aria-label="t('composeClose')">
           <Icon icon="material-symbols-light:close-rounded" width="20" height="20" />
         </button>
       </div>
 
       <!-- Body -->
-      <div class="compose-body">
+      <div class="compose-body" :aria-busy="busy">
         <!-- Recipients -->
-        <div class="compose-field compose-field--recipients">
+        <div class="compose-field compose-field--recipients" :inert="locked">
+          <label for="compose-to">{{ t('recipient') }}</label>
           <div class="compose-tag-input">
             <div class="tag-input-area">
               <span class="recipient-tag" v-for="(email, idx) in form.receiveEmail" :key="idx">
                 {{ email }}
-                <button class="recipient-tag-rm" @click="form.receiveEmail.splice(idx, 1)" type="button">&times;</button>
+                <button class="recipient-tag-rm" :aria-label="t('composeRemove', { name: email })" @click="form.receiveEmail.splice(idx, 1)" type="button">&times;</button>
               </span>
               <input
                 class="tag-text-input"
@@ -33,7 +34,7 @@
                 @focus="onRecipientFocus"
                 @blur="onRecipientBlur"
                 :placeholder="form.receiveEmail.length === 0 ? 'user@example.com' : ''"
-                ref="recipientInputRef"
+                id="compose-to" ref="recipientInputRef"
               />
             </div>
             <button class="add-contact-btn" @click.stop="openContacts" type="button" :title="$t('recentContacts')">
@@ -52,22 +53,21 @@
         </div>
 
         <!-- CC -->
-        <div class="compose-field compose-field--cc">
+        <div class="compose-field compose-field--cc" :inert="locked">
+          <label for="compose-cc">{{ t('cc') }}</label>
           <div class="compose-tag-input">
             <div class="tag-input-area">
               <span class="recipient-tag" v-for="(email, idx) in form.cc" :key="'cc-'+idx">
                 {{ email }}
-                <button class="recipient-tag-rm" @click="form.cc.splice(idx, 1)" type="button">&times;</button>
+                <button class="recipient-tag-rm" :aria-label="t('composeRemove', { name: email })" @click="form.cc.splice(idx, 1)" type="button">&times;</button>
               </span>
               <input
                 class="tag-text-input"
-                :value="ccQuery"
-                @input="ccQuery = $event.target.value; onCcInput()"
+                v-model="ccQuery"
                 @keydown="handleCcKeydown"
-                @focus="onCcFocus"
                 @blur="onCcBlur"
                 :placeholder="form.cc.length === 0 ? ($t('cc') || '抄送') : ''"
-                ref="ccInputRef"
+                id="compose-cc"
               />
             </div>
           </div>
@@ -77,38 +77,39 @@
         <div class="compose-field">
           <input
             class="compose-subject"
-            v-model="form.subject"
+            v-model="form.subject" :disabled="locked" :aria-label="t('subject')"
             :placeholder="$t('subject')"
           />
         </div>
 
         <!-- Editor -->
-        <div class="compose-editor">
-          <tinyEditor :def-value="defValue" ref="editor" @change="change" @focus="focusChange" />
+        <div class="compose-editor" :inert="locked">
+          <tinyEditor @reading="editorReading = $event" @read-error="toast(t('composeReadFailed'), 'error')" :def-value="defValue" ref="editor" @change="change" @focus="focusChange" />
         </div>
 
         <!-- Bottom bar -->
         <div class="compose-actions">
-          <div class="compose-actions-left">
+          <div class="compose-actions-left" :inert="locked">
             <button class="icon-btn" @click="chooseFile" type="button" :title="$t('attachments')">
               <Icon icon="iconamoon:attachment-fill" width="20" height="20" />
             </button>
-            <button class="icon-btn" @click="clearContent" type="button" :title="$t('clear')">
-              <Icon icon="icon-park-outline:clear-format" width="20" height="20" />
+            <button class="icon-btn" @click="clearContent" type="button" :title="t('composeClearBody')" :aria-label="t('composeClearBody')">
+              <Icon icon="material-symbols:delete-outline" width="20" height="20" />
             </button>
             <div class="compose-att-list" v-if="form.attachments.length > 0">
               <div class="compose-att-item" v-for="(item, index) in form.attachments" :key="index">
                 <Icon v-bind="getIconByName(item.filename)" />
                 <span class="compose-att-name">{{ item.filename }}</span>
                 <span class="compose-att-size">{{ formatBytes(item.size) }}</span>
-                <button class="compose-att-rm" @click="delAtt(index)" type="button">
+                <button class="compose-att-rm" :aria-label="t('composeRemove', {name: item.filename})" @click="delAtt(index)" type="button">
                   <Icon icon="material-symbols-light:close-rounded" width="16" height="16" />
                 </button>
               </div>
             </div>
           </div>
           <div class="compose-actions-right">
-            <s-button type="primary" @click="sendEmail">{{ sendBtnText }}</s-button>
+            <span class="compose-status" role="status" aria-live="polite">{{ statusText }}</span>
+            <s-button type="primary" :disabled="busy" @click="sendEmail">{{ form.pendingSend ? t('composeCheck') : sendBtnText }}</s-button>
           </div>
         </div>
       </div>
@@ -135,21 +136,19 @@
 </template>
 <script setup>
 import tinyEditor from '@/components/tiny-editor/index.vue'
-import {nextTick, onMounted, onUnmounted, reactive, ref, toRaw, computed} from "vue";
+import {nextTick, onMounted, onUnmounted, reactive, ref, computed} from "vue";
 import {Icon} from "@iconify/vue";
 import {useUserStore} from "@/store/user.js";
 import {emailSend} from "@/request/email.js";
 import {isEmail} from "@/utils/verify-utils.js";
 import {useAccountStore} from "@/store/account.js";
 import {useEmailStore} from "@/store/email.js";
-import {fileToBase64, formatBytes} from "@/utils/file-utils.js";
+import {fileToBase64, formatBytes, base64Size} from "@/utils/file-utils.js";
 import {getIconByName} from "@/utils/icon-utils.js";
-import {formatImage} from "@/utils/convert.js";
+import DOMPurify from 'dompurify';
 import {formatDetailDate} from "@/utils/day.js";
 import {userDraftStore} from "@/store/draft.js";
 import {useWriterStore} from "@/store/writer.js";
-import db from "@/db/db.js";
-import dayjs from "dayjs";
 import {useI18n} from "vue-i18n";
 import router from "@/router/index.js";
 import { toast } from '@/components/ui/toast.js'
@@ -174,37 +173,30 @@ const editor = ref({})
 const userStore = useUserStore();
 const show = ref(false);
 const percent = ref(0)
-let sending = false
+const sending = ref(false)
+const closing = ref(false)
+const reading = ref(false)
+const editorReading = ref(false)
+const busy = computed(() => sending.value || closing.value || reading.value || editorReading.value)
+const locked = computed(() => busy.value || form.pendingSend)
+const statusText = computed(() => {
+  if (reading.value || editorReading.value) return t('composeReading')
+  if (sending.value) return percent.value < 100 ? t('composeUploading', { percent: percent.value }) : t('sending')
+  return form.pendingSend ? t('composeUnconfirmed') : ''
+})
 const defValue = ref('')
 const contactsTabRef = ref(null)
 const showContacts = ref(false)
 const recipientInputRef = ref(null)
-const ccInputRef = ref(null)
 const recipientQuery = ref('')
 const ccQuery = ref('')
 const showAcDropdown = ref(false)
-let selectStatus = false
-const backReply = reactive({
-  receiveEmail: [],
-  cc: [],
-  subject: '',
-  content: '',
-  sendType: ''
-})
-const form = reactive({
-  sendEmail: '',
-  receiveEmail: [],
-  cc: [],
-  accountId: -1,
-  name: '',
-  subject: '',
-  content: '',
-  sendType: '',
-  text: '',
-  emailId: 0,
-  attachments: [],
-  draftId: null,
-})
+function emptyForm() {
+  return { sendEmail: '', receiveEmail: [], cc: [], accountId: -1, name: '', subject: '', content: '',
+    sendType: '', text: '', emailId: 0, attachments: [], draftId: null, requestId: null, pendingSend: false }
+}
+const form = reactive(emptyForm())
+let session = 0
 
 const selectRecipientList = ref([])
 
@@ -282,14 +274,8 @@ function onRecipientFocus() {
 }
 
 function onRecipientBlur() {
-  setTimeout(() => {
-    showAcDropdown.value = false
-    const val = recipientQuery.value.trim()
-    if (val && isEmail(val) && !form.receiveEmail.includes(val)) {
-      form.receiveEmail.push(val)
-      recipientQuery.value = ''
-    }
-  }, 150)
+  showAcDropdown.value = false
+  commitQuery(recipientQuery, form.receiveEmail)
 }
 
 function selectRecipient(email) {
@@ -302,183 +288,162 @@ function selectRecipient(email) {
   recipientInputRef.value?.focus()
 }
 
-function handleTagKeydown(e, queryRef, targetList) {
-  if (e.key !== 'Enter' && e.key !== ',') return
-  e.preventDefault()
-  const val = queryRef.value.trim()
-  if (!val) return
-  const emails = [...new Set(val.split(/[,，]/).map(s => s.trim()).filter(Boolean))]
-  emails.forEach(email => {
-    if (isEmail(email) && !targetList.includes(email)) targetList.push(email)
-  })
-  queryRef.value = ''
-  if (queryRef === recipientQuery) {
-    selectRecipientList.value = []
-    showAcDropdown.value = false
+function commitQuery(query, list) {
+  const tokens = query.value.split(/[,，;；\s]+/).filter(Boolean)
+  const invalid = []
+  for (const value of tokens) {
+    const email = value.toLowerCase()
+    if (!isEmail(email)) invalid.push(value)
+    else if (!list.includes(email)) list.push(email)
   }
+  query.value = invalid.join(', ')
+  return !invalid.length
 }
 
-function handleRecipientKeydown(e) {
-  handleTagKeydown(e, recipientQuery, form.receiveEmail)
+function handleTagKeydown(event, query, list) {
+  if (event.isComposing || !['Enter', ',', '，', ';'].includes(event.key)) return
+  event.preventDefault()
+  if (!commitQuery(query, list)) toast(t('composeInvalidRecipient'), 'error')
+  showAcDropdown.value = false
 }
 
-/* ── CC tag input ── */
-
-function onCcInput() {}
-
-function onCcFocus() {}
-
-function onCcBlur() {
-  setTimeout(() => {
-    const val = ccQuery.value.trim()
-    if (val && isEmail(val) && !form.cc.includes(val)) {
-      form.cc.push(val)
-      ccQuery.value = ''
-    }
-  }, 150)
-}
-
-function handleCcKeydown(e) {
-  handleTagKeydown(e, ccQuery, form.cc)
-}
+function handleRecipientKeydown(event) { handleTagKeydown(event, recipientQuery, form.receiveEmail) }
+function handleCcKeydown(event) { handleTagKeydown(event, ccQuery, form.cc) }
+function onCcBlur() { commitQuery(ccQuery, form.cc) }
 
 /* ── Content / attachments ── */
 
-function clearContent() {
-  confirm(t('clearContentConfirm'), t('confirm')).then(ok => {
-    if (ok) resetForm()
-  })
+async function clearContent() {
+  if (locked.value) return
+  closing.value = true
+  try {
+    if (await confirm(t('composeClearConfirm'), t('composeClearBody'))) {
+      form.receiveEmail = []
+      form.cc = []
+      form.attachments = []
+      form.subject = ''
+      form.sendType = ''
+      form.emailId = 0
+      recipientQuery.value = ''
+      ccQuery.value = ''
+      defValue.value = ''
+      editor.value.clearEditor()
+    }
+  } finally {
+    closing.value = false
+  }
 }
 
 function delAtt(index) {
-  form.attachments.splice(index, 1);
+  if (!locked.value) form.attachments.splice(index, 1)
 }
+
+const MAX_BYTES = 20 * 1024 * 1024
 
 function chooseFile() {
-  const doc = document.createElement("input")
-  doc.setAttribute("type", "file")
-  doc.multiple = true;
-  doc.click()
-  doc.onchange = async (e) => {
-
-    const fileList = e.target.files;
-
-    for (const file of fileList) {
-
-      const size = file.size
-      const filename = file.name
-      const contentType = file.type
-
-      const content = await fileToBase64(file)
-      form.attachments.push({content, filename, size, contentType})
-
+  if (locked.value) return
+  const currentSession = session
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.multiple = true
+  input.onchange = async () => {
+    if (!show.value || currentSession !== session || locked.value) return
+    const files = [...input.files]
+    const total = [...files, ...form.attachments].reduce((sum, file) => sum + file.size, 0)
+    if (files.length + form.attachments.length > 10 || total > MAX_BYTES) {
+      toast(t('composeFileLimit'), 'error')
+      return
     }
-
+    reading.value = true
+    try {
+      const ready = []
+      for (const file of files) ready.push({ filename: file.name, size: file.size, contentType: file.type, content: await fileToBase64(file) })
+      form.attachments.push(...ready)
+    } catch {
+      toast(t('composeReadFailed'), 'error')
+    } finally {
+      reading.value = false
+    }
   }
+  input.click()
 }
 
-/* ── Send ── */
+function snapshot() {
+  return JSON.parse(JSON.stringify({ ...form, recipientQuery: recipientQuery.value, ccQuery: ccQuery.value }))
+}
+
+function hasBody() {
+  return Boolean(form.text.trim() || /<(img|hr|table)\b/i.test(form.content))
+}
 
 async function sendEmail() {
-
-  if (form.receiveEmail.length === 0) {
-    toast(t('emptyRecipientMsg'), 'error')
-    return
+  if (busy.value) return
+  if (!form.pendingSend) {
+    const validTo = commitQuery(recipientQuery, form.receiveEmail)
+    const validCc = commitQuery(ccQuery, form.cc)
+    if (!validTo || !validCc) return toast(t('composeInvalidRecipient'), 'error')
+    if (!form.receiveEmail.length) return toast(t('emptyRecipientMsg'), 'error')
+    form.content = editor.value.getContent()
+    const images = [...new DOMParser().parseFromString(form.content, 'text/html').images]
+      .filter(image => image.getAttribute('src')?.startsWith('data:image'))
+    const inlineBytes = images.reduce((total, image) => total + base64Size(image.src.split(',')[1] || ''), 0)
+    const fileBytes = form.attachments.reduce((total, file) => total + (file.size ?? base64Size(file.content)), 0)
+    if (images.length > 10 || form.attachments.length > 10 || inlineBytes + fileBytes > MAX_BYTES) {
+      return toast(t('composeFileLimit'), 'error')
+    }
+    if (!hasBody() && !form.attachments.length) return toast(t('emptyContentMsg'), 'error')
   }
 
-  if (!form.content) {
-    form.content = editor.value.getContent();
-  }
-
-  if (!form.content) {
-    toast(t('emptyContentMsg'), 'error')
-    return
-  }
-
-  if (form.manyType === 'divide' && form.attachments.length > 0) {
-    toast(t('noSeparateSendMsg'), 'error')
-    return
-  }
-
-  if (sending) {
-    toast(t('sendingErrorMsg'), 'error')
-    return
-  }
-
-  toast(t('sending'), 'info')
-
-  sending = true
-
-  show.value = false
-
-  emailSend(form, (e) => {
-    percent.value = Math.round((e.loaded * 98) / e.total)
-  }).then(emailList => {
-    const email = emailList[0]
-    emailList.forEach(item => {
-      emailStore.sendScroll?.addItem(item)
-    })
-
+  sending.value = true
+  percent.value = 0
+  let submitted = false
+  try {
+    form.requestId ||= crypto.randomUUID()
+    form.pendingSend = true
+    form.draftId = await draftStore.save(snapshot())
+    const message = snapshot()
+    submitted = true
+    const result = await emailSend(message, e => { if (e.total) percent.value = Math.round(e.loaded * 100 / e.total) })
+    await draftStore.remove([form.draftId])
+    for (const row of result) emailStore.sendScroll?.addItem(row)
+    const recent = [...new Set([...form.receiveEmail, ...form.cc, ...writerStore.sendRecipientRecord])]
+    writerStore.sendRecipientRecord = recent.slice(0, 500)
+    finishCompose()
     toast(t('sendSuccessMsg'), 'success')
-
-    userStore.refreshUserInfo();
-
-    addRecipientRecord();
-
-    if (form.draftId) {
-      form.subject = ''
-      form.content = ''
-      form.receiveEmail = []
-      draftStore.setDraft = {...toRaw(form)}
+    userStore.refreshUserInfo()
+  } catch (error) {
+    // Keep the original payload/key for transport errors or an uncertain provider response.
+    if (!submitted || [401, 403, 404, 422, 501].includes(error.code)) {
+      form.pendingSend = false
+      if (submitted) {
+        form.requestId = null
+        try { await draftStore.save(snapshot()) } catch { /* the original durable snapshot is still available */ }
+      }
     }
-
-    show.value = false
-    resetForm();
-  }).catch((e) => {
-    toast(e.message, e.code === 403 ? 'warning' : 'error')
-    if (e.code === 401) {
-      localStorage.removeItem('token');
-      router.replace('/login');
+    toast(submitted ? (error.message || t('composeUnconfirmed')) : t('composeSaveFailed'), 'error')
+    if (error.code === 401) {
+      localStorage.removeItem('token')
+      router.replace('/login')
     }
-    show.value = true
-    addRecipientRecord();
-  }).finally(() => {
+  } finally {
     percent.value = 0
-    sending = false
-  })
+    sending.value = false
+  }
 }
 
-function addRecipientRecord() {
-  writerStore.sendRecipientRecord = writerStore.sendRecipientRecord.filter(
-      email => !form.receiveEmail.includes(email)
-  );
-
-  writerStore.sendRecipientRecord.unshift(...form.receiveEmail);
-  writerStore.sendRecipientRecord = writerStore.sendRecipientRecord.slice(0, 500);
-}
-
-function resetForm() {
-  form.receiveEmail = []
-  form.cc = []
-  form.subject = ''
-  form.content = ''
-  form.manyType = null
-  form.attachments = []
-  form.sendType = ''
-  form.emailId = 0
-  form.draftId = null
-  backReply.content = ''
-  backReply.subject = ''
-  backReply.receiveEmail = []
-  backReply.cc = []
-  backReply.sendType = ''
+function finishCompose() {
+  show.value = false
+  session++
+  Object.assign(form, emptyForm())
   recipientQuery.value = ''
   ccQuery.value = ''
+  defValue.value = ''
   editor.value.clearEditor()
+  showAcDropdown.value = false
 }
 
 function change(content, text) {
-  form.content = content;
+  form.content = content
   form.text = text
 }
 
@@ -486,171 +451,92 @@ function focusChange() {
   showAcDropdown.value = false
 }
 
-/* ── Open modes ── */
+function open() {
+  if (show.value || busy.value) return false
+  const sender = accountStore.currentAccount.email ? accountStore.currentAccount : userStore.user.account
+  form.sendEmail = sender.email
+  form.accountId = sender.accountId
+  form.name = sender.name || userStore.user.name
+  show.value = true
+  session++
+  editor.value.focus()
+  return true
+}
+
+function escapeHtml(value) {
+  const span = document.createElement('span')
+  span.textContent = value || ''
+  return span.innerHTML
+}
+
+function loadBody(content, text) {
+  form.content = content
+  form.text = text || new DOMParser().parseFromString(content, 'text/html').body.textContent || ''
+  defValue.value = content
+}
+
+function quotedBody(email) {
+  return DOMPurify.sanitize(email.content || '<pre>' + escapeHtml(email.text) + '</pre>')
+}
 
 function openForward(email) {
-  resetForm();
-
-  email.subject = email.subject || ''
-
-  form.subject = email.subject
+  if (!open()) return
+  form.subject = email.subject || ''
   form.sendType = 'forward'
-
-  defValue.value = ''
-
-  setTimeout(() => {
-    defValue.value = `
-      ${formatImage(email.content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${email.text}</pre>`}
-    `
-    open()
-
-    nextTick(() => {
-      backReply.content = editor.value.getContent()
-      backReply.subject = form.subject
-      backReply.receiveEmail = form.receiveEmail
-      backReply.cc = form.cc
-      backReply.sendType = form.sendType
-    })
-
-  });
+  form.attachments = email.forwardAttachments || []
+  loadBody(quotedBody(email), email.text)
 }
 
 function openReply(email) {
-
-  resetForm();
-
-  email.subject = email.subject || ''
-
-  form.receiveEmail.push(email.sendEmail)
-  form.subject = (
-      email.subject.startsWith('Re:') ||
-      email.subject.startsWith('Re：') ||
-      email.subject.startsWith('回复：') ||
-      email.subject.startsWith('回复:')) ? email.subject : 'Re: ' + email.subject
+  if (!open()) return
+  form.receiveEmail = [email.sendEmail]
+  const subject = email.subject || ''
+  form.subject = /^(?:re|回复)[:：]/i.test(subject) ? subject : 'Re: ' + subject
   form.sendType = 'reply'
   form.emailId = email.emailId
-
-  defValue.value = ''
-
-  setTimeout(() => {
-    defValue.value = `
-    <div></div>
-    <div>
-    <br>
-        ${formatDetailDate(email.createTime)} ${email.name} &lt${email.sendEmail}&gt ${t('wrote')}:
-    </div>
-    <blockquote class="mceNonEditable" style="margin: 0 0 0 0.8ex;border-left: 1px solid rgb(204,204,204);padding-left: 1ex;">
-      <articl>
-          ${formatImage(email.content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${email.text}</pre>`}
-      </article>
-    </blockquote>`
-    open()
-
-    nextTick(() => {
-      backReply.content = editor.value.getContent()
-      backReply.subject = form.subject
-      backReply.receiveEmail = form.receiveEmail
-      backReply.cc = form.cc
-      backReply.sendType = form.sendType
-    })
-  })
-
-}
-
-function open() {
-  if (!accountStore.currentAccount.email) {
-    form.sendEmail = userStore.user.email;
-    form.accountId = userStore.user.account.accountId;
-    form.name = userStore.user.name;
-  } else {
-    form.sendEmail = accountStore.currentAccount.email;
-    form.accountId = accountStore.currentAccount.accountId;
-    form.name = accountStore.currentAccount.name;
-  }
-  show.value = true;
-  editor.value.focus()
+  const attribution = escapeHtml(formatDetailDate(email.createTime) + ' ' + (email.name || '') + ' <' + email.sendEmail + '> ' + t('wrote'))
+  loadBody('<div><br></div><div>' + attribution + ':</div><blockquote>' + quotedBody(email) + '</blockquote>')
 }
 
 function openDraft(draft) {
-  Object.assign(form, {...draft})
-  defValue.value = ''
-  setTimeout(() => defValue.value = form.content)
-  show.value = true;
-  editor.value.focus()
+  if (!open()) return
+  const defaults = { ...form }
+  for (const key of Object.keys(emptyForm())) form[key] = draft[key] ?? defaults[key]
+  form.receiveEmail = [...(draft.receiveEmail || [])]
+  form.cc = [...(draft.cc || [])]
+  form.attachments = [...(draft.attachments || [])]
+  recipientQuery.value = draft.recipientQuery || ''
+  ccQuery.value = draft.ccQuery || ''
+  const clean = DOMPurify.sanitize(form.content)
+  if (form.pendingSend) defValue.value = clean
+  else loadBody(clean, form.text)
 }
 
-/* ── Close / save draft ── */
-
-const handleKeyDown = (event) => {
-  if (event.key === 'Escape') {
-    close()
+async function close() {
+  if (!show.value || busy.value || showContacts.value) return
+  closing.value = true
+  try {
+    if (!form.pendingSend) form.content = editor.value.getContent()
+    const meaningful = hasBody() || form.subject.trim() || form.receiveEmail.length || form.cc.length ||
+      recipientQuery.value || ccQuery.value || form.attachments.length || form.pendingSend
+    if (meaningful) await draftStore.save(snapshot())
+    else if (form.draftId != null) await draftStore.remove([form.draftId])
+    finishCompose()
+  } catch {
+    toast(t('composeSaveFailed'), 'error')
+  } finally {
+    closing.value = false
   }
-};
-
-onMounted(() => {
-  window.addEventListener('keydown', handleKeyDown);
-});
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeyDown);
-});
-
-function close() {
-
-  if (showAcDropdown.value) showAcDropdown.value = false;
-
-  if (!form.content) {
-    try { form.content = editor.value.getContent(); } catch(e) { /* editor not ready */ }
-  }
-
-  if (form.draftId) {
-    draftStore.setDraft = {...toRaw(form)}
-    show.value = false
-    resetForm()
-    return;
-  }
-
-  if (!(form.content || form.subject || form.receiveEmail.length > 0 || form.cc.length > 0)) {
-    show.value = false
-    resetForm()
-    return;
-  }
-
-  if (backReply.sendType === 'reply' || backReply.sendType === 'forward') {
-    let subjectFlag = form.subject === backReply.subject
-    let contentFlag = true; try { contentFlag = editor.value.getContent() === backReply.content } catch(e) { /* editor not ready */ }
-    let receiveFlag = form.receiveEmail.length === 1 && form.receiveEmail[0] === backReply.receiveEmail[0]
-    let ccFlag = JSON.stringify(form.cc) === JSON.stringify(backReply.cc)
-    if (backReply.sendType === 'forward' && form.receiveEmail.length === 0) {
-      receiveFlag = true;
-    }
-    if (subjectFlag && contentFlag && receiveFlag && ccFlag) {
-      resetForm();
-      close()
-      return;
-    }
-  }
-
-  confirm(t('saveDraftConfirm'), t('confirm')).then(async (ok) => {
-    if (!ok) {
-      show.value = false
-      resetForm()
-      return
-    }
-    const formData = {...toRaw(form)};
-    delete formData.draftId
-    delete formData.attachments
-    formData.createTime = dayjs().utc().format('YYYY-MM-DD HH:mm:ss');
-    const draftId = await db.value.draft.add({...formData})
-    db.value.att.add({draftId, attachments: toRaw(form.attachments)})
-    draftStore.refreshList++
-    show.value = false
-    await nextTick(() => {
-      resetForm()
-    })
-  })
-
 }
+
+function handleKeyDown(event) {
+  if (event.key === 'Escape' && show.value) {
+    if (showContacts.value) showContacts.value = false
+    else close()
+  }
+}
+onMounted(() => window.addEventListener('keydown', handleKeyDown))
+onUnmounted(() => window.removeEventListener('keydown', handleKeyDown))
 
 </script>
 <style scoped lang="scss">
@@ -748,8 +634,8 @@ function close() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   border: none;
   background: transparent;
   border-radius: var(--s-radius);
@@ -824,8 +710,8 @@ function close() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 44px;
+  height: 44px;
   border: none;
   background: transparent;
   color: var(--s-muted);
@@ -956,7 +842,10 @@ function close() {
 }
 
 .compose-actions-right {
-  flex-shrink: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 1;
 }
 
 .icon-btn {
@@ -1016,8 +905,8 @@ function close() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 44px;
+  height: 44px;
   border: none;
   background: transparent;
   color: var(--s-muted);
@@ -1029,6 +918,21 @@ function close() {
     color: var(--s-danger);
     background: var(--s-soft);
   }
+}
+
+.compose-status, .compose-field label {
+  font-size: 13px;
+  color: var(--s-muted);
+}
+.compose-field label { display: block; margin-bottom: 4px; }
+.compose-tag-input { max-height: 100px; }
+.tag-input-area { max-height: 82px; overflow-y: auto; }
+.compose-att-rm { flex-shrink: 0; }
+@media (max-width: 600px) {
+  .compose-body { padding: 8px 12px; gap: 6px; min-height: 0; overflow-y: auto; }
+  .compose-actions { flex-wrap: wrap; }
+  .compose-actions-right { margin-left: auto; }
+  .compose-editor { min-height: 140px; }
 }
 
 /* ── Contacts dialog ── */

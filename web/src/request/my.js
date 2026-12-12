@@ -12,3 +12,7 @@ export function userDelete() {
     return http.delete('/my/delete')
 }
 
+
+export function logoutAllDevices() {
+    return http.post('/my/logout-all')
+}

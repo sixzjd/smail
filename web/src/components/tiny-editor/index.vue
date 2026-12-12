@@ -119,7 +119,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['change', 'focus'])
+const emit = defineEmits(['change', 'focus', 'reading', 'read-error'])
 
 const uiStore = useUiStore()
 const contentRef = ref(null)
@@ -191,21 +191,31 @@ function insertLink() {
   }
 }
 
+function insertImage(file) {
+  if (!file) return
+  const reader = new FileReader()
+  emit('reading', true)
+  reader.onload = async () => {
+    // Let Vue remove inert before restoring the selection and inserting the image.
+    emit('reading', false)
+    await nextTick()
+    if (!contentRef.value) return
+    contentRef.value.focus()
+    document.execCommand('insertImage', false, reader.result)
+    emitChange()
+  }
+  reader.onerror = reader.onabort = () => {
+    emit('reading', false)
+    emit('read-error')
+  }
+  reader.readAsDataURL(file)
+}
+
 function triggerImageUpload() {
   const input = document.createElement('input')
   input.type = 'file'
   input.accept = 'image/*'
-  input.onchange = async (e) => {
-    const file = e.target.files[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      contentRef.value?.focus()
-      document.execCommand('insertHTML', false, `<img src="${reader.result}" style="max-width:100%;height:auto" />`)
-      emitChange()
-    }
-    reader.readAsDataURL(file)
-  }
+  input.onchange = () => insertImage(input.files[0])
   input.click()
 }
 
@@ -228,13 +238,7 @@ function onPaste(e) {
   for (const item of items) {
     if (item.type.startsWith('image/')) {
       e.preventDefault()
-      const file = item.getAsFile()
-      const reader = new FileReader()
-      reader.onload = () => {
-        document.execCommand('insertHTML', false, `<img src="${reader.result}" style="max-width:100%;height:auto" />`)
-        emitChange()
-      }
-      reader.readAsDataURL(file)
+      insertImage(item.getAsFile())
       return
     }
   }

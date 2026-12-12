@@ -1,16 +1,7 @@
-import settingService from '../service/setting-service.js';
 import emailUtils from '../utils/email-utils.js';
-import {emailConst} from "../const/entity-const.js";
 
 const dbInit = {
 	async init(c) {
-
-		const secret = c.req.param('secret');
-
-		if (secret !== c.env.jwt_secret) {
-			return c.text('❌ JWT secret mismatch');
-		}
-
 		await this.intDB(c);
 		await this.v1_1DB(c);
 		await this.v1_2DB(c);
@@ -32,8 +23,6 @@ const dbInit = {
 		await this.v3_1DB(c);
 		await this.v3_2DB(c);
 		await this.v3_3DB(c);
-		await settingService.refresh(c);
-		return c.text('success');
 	},
 
 	async v3_3DB(c) {
@@ -115,13 +104,8 @@ const dbInit = {
 	},
 
 	async v2_7DB(c) {
-		try {
-			await c.env.db.batch([
-				c.env.db.prepare(`ALTER TABLE setting RENAME COLUMN auto_refresh_time TO auto_refresh;`)
-			]);
-		} catch (e) {
-			console.warn(`跳过字段：${e.message}`);
-		}
+		const legacy = await c.env.db.prepare("SELECT name FROM pragma_table_info('setting') WHERE name='auto_refresh_time'").first();
+		if (legacy) await c.env.db.prepare('ALTER TABLE setting RENAME COLUMN auto_refresh_time TO auto_refresh').run();
 	},
 
 	async v2_6DB(c) {
@@ -339,7 +323,7 @@ const dbInit = {
 	},
 
 	async v1_3_1DB(c) {
-		await c.env.db.prepare(`UPDATE email SET name = SUBSTR(send_email, 1, INSTR(send_email, '@') - 1) WHERE (name IS NULL OR name = '') AND type = ${emailConst.type.RECEIVE}`).run();
+		await c.env.db.prepare(`UPDATE email SET name = SUBSTR(send_email, 1, INSTR(send_email, '@') - 1) WHERE (name IS NULL OR name = '') AND type = 0`).run();
 	},
 
 	async v1_3DB(c) {

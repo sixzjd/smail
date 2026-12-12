@@ -847,7 +847,7 @@ function getEmailList(refresh = false) {
       emailList.length = 0
     }
 
-    latestEmail.value = data.latestEmail
+    if (data.latestEmail) latestEmail.value = data.latestEmail
 
     handleList(list);
     emailList.push(...list);
@@ -856,7 +856,7 @@ function getEmailList(refresh = false) {
     noLoading.value = data.list.length < queryParam.size;
     followLoading.value = data.list.length >= queryParam.size;
 
-    total.value = data.total;
+    if (data.total != null) total.value = data.total;
   }).finally(() => {
     loading.value = false
     reqLock = false
@@ -872,6 +872,7 @@ function handleList(list) {
     8: { icon: 'bi:send-x-fill',         color: '#F56C6C', content: t('bounced') },
     4: { icon: 'bi:send-exclamation-fill', color: '#FBBD08', content: t('complained') },
     5: { icon: 'bi:send-arrow-up-fill',  color: '#FBBD08', content: t('delayed') },
+    9: { icon: 'ic:round-schedule', color: '#B46B11', content: t('composeUnconfirmed') },
     7: { icon: 'ic:round-mark-email-read', color: '#FBBD08', content: t('noRecipient') },
   };
   const delContent = t('selectDeleted');
@@ -882,7 +883,7 @@ function handleList(list) {
     if (email.isDel) {
       email.isDelContent = delContent;
     }
-    email.statusIcon = statusIconMap[email.status];
+    email.statusIcon = statusIconMap[email.status] || statusIconMap[0];
   })
 }
 

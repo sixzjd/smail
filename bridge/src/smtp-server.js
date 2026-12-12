@@ -4,6 +4,7 @@
 // 于是「发件次数限制、角色权限、发件服务开关」这些规则依旧由 smail 统一裁决。
 import { SMTPServer } from 'smtp-server';
 import { simpleParser } from 'mailparser';
+import { createHash } from 'node:crypto';
 import { createLogger } from './logger.js';
 
 const log = createLogger('smtp');
@@ -117,7 +118,7 @@ export class SmtpBridge {
 
 		stream.on('data', chunk => {
 			size += chunk.length;
-			chunks.push(chunk);
+			if (size <= this.config.smtp.maxMessageSize) chunks.push(chunk);
 		});
 
 		stream.on('error', err => {
@@ -127,31 +128,27 @@ export class SmtpBridge {
 
 		stream.on('end', async () => {
 			try {
+				if (size > this.config.smtp.maxMessageSize || stream.sizeExceeded) {
+					const err = new Error('Message exceeds the configured size limit');
+					err.responseCode = 552;
+					return callback(err);
+				}
 				const raw = Buffer.concat(chunks);
 				const parsed = await simpleParser(raw);
-
-				const envelopeRecipients = (session.envelope?.rcptTo || [])
-					.map(item => item.address)
-					.filter(Boolean);
-
-				const headerRecipients = [
-					...addressList(parsed.to),
-					...addressList(parsed.cc),
-					...addressList(parsed.bcc),
-				];
-
-				const receiveEmail = [...new Set([...envelopeRecipients, ...headerRecipients])];
-
-				if (!receiveEmail.length) {
-					callback(new Error('550 No recipient'));
-					return;
-				}
+				// RCPT TO determines delivery. Header-only addresses may belong to a different SMTP transaction.
+				const envelope = new Set((session.envelope?.rcptTo || []).map(item => item.address.toLowerCase()));
+				if (!envelope.size) throw new Error('No recipient');
+				const takeVisible = field => addressList(field).map(value => value.toLowerCase()).filter(value => envelope.delete(value));
+				const receiveEmail = takeVisible(parsed.to);
+				const cc = takeVisible(parsed.cc);
+				const bcc = [...envelope];
+				const requestId = createHash('sha256').update(raw).update(JSON.stringify([receiveEmail, cc, bcc])).digest('hex');
 
 				const attachments = (parsed.attachments || []).map(att => ({
 					filename: att.filename || 'attachment',
 					contentType: att.contentType || 'application/octet-stream',
 					content: att.content ? att.content.toString('base64') : '',
-				})).filter(att => att.content);
+				}));
 
 				const account = session.smailUser?.account;
 				if (!account) throw new Error('未登录');
@@ -159,14 +156,14 @@ export class SmtpBridge {
 				await this.client.sendEmail(session.smailUser.token, {
 					accountId: account.accountId,
 					name: account.name || '',
-					receiveEmail,
+					receiveEmail, cc, bcc, requestId,
 					subject: parsed.subject || '',
 					text: parsed.text || '',
 					content: typeof parsed.html === 'string' ? parsed.html : '',
 					attachments,
 				});
 
-				log.info(`SMTP 投递成功: ${account.email} -> ${receiveEmail.join(', ')}`);
+				log.info(`SMTP 投递成功: ${account.email} -> ${receiveEmail.length + cc.length + bcc.length} recipient(s)`);
 				callback(null, '250 Message queued');
 			} catch (err) {
 				log.warn('SMTP 投递失败:', err.message);

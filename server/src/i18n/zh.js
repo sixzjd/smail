@@ -1,4 +1,13 @@
 const zh = {
+	sendInvalidRequest: "邮件字段无效，请检查后重试。",
+	sendInvalidFile: "附件名称、类型或编码无效。",
+	sendAttachmentSize: "附件与内嵌图片合计不能超过 20 MiB。",
+	sendBodySize: "邮件正文不能超过 1 MiB。",
+	sendRecipientLimit: "收件人总数须为 1 至 50 人。",
+	sendPayloadConflict: "该发送请求已关联其他版本的邮件，请先检查已发送邮件。",
+	sendUnconfirmed: "尚未确认投递结果，请保留草稿，稍后再次查询。",
+	sendRejected: "发件服务已拒绝此邮件，请检查后重试。",
+	fileNotExist: "正文中的附件已无法读取。",
 	IncorrectPwd: '密码输入错误',
 	addAccountDisabled: '添加邮箱功能已关闭',
 	regDisabled: '注册功能已关闭',

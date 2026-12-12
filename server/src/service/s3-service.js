@@ -78,18 +78,16 @@ const s3Service = {
 	async getObj(c, key) {
 		const client = await this.client(c);
 		const { bucket } = await settingService.query(c);
-		const result = await client.send(new GetObjectCommand({
-			Bucket: bucket,
-			Key: key
-		}));
-
-		return new Response(result.Body, {
-			headers: {
-				'Content-Type': result.ContentType || 'application/octet-stream',
-				'Content-Disposition': result.ContentDisposition || null,
-				'Cache-Control': result.CacheControl || null
-			}
-		});
+		try {
+			const result = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+			const headers = new Headers({ 'Content-Type': result.ContentType || 'application/octet-stream' });
+			if (result.CacheControl) headers.set('Cache-Control', result.CacheControl);
+			if (result.ContentLength != null) headers.set('Content-Length', String(result.ContentLength));
+			return new Response(result.Body, { headers });
+		} catch (error) {
+			if (error.name === 'NoSuchKey' || error.$metadata?.httpStatusCode === 404) return null;
+			throw error;
+		}
 	},
 
 

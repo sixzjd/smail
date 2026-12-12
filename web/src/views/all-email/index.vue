@@ -300,7 +300,7 @@ function jumpContent(email) {
 
 
 function getEmailList(emailId, size) {
-  return allEmailList({emailId, size, ...params})
+  return allEmailList({emailId, size, ...params, preview: 1, includeMeta: emailId ? 0 : 1})
 }
 
 async function latest() {

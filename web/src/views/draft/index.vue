@@ -28,7 +28,7 @@
 import emailScroll from "@/components/email-scroll/index.vue"
 import {emailDelete} from "@/request/email.js";
 import {starAdd, starCancel} from "@/request/star.js";
-import {defineOptions, ref, watch, toRaw} from "vue";
+import {defineOptions, ref, watch} from "vue";
 import {useUiStore} from "@/store/ui.js";
 import {userDraftStore} from "@/store/draft.js";
 import db from "@/db/db.js"
@@ -41,53 +41,26 @@ const draftStore = userDraftStore();
 const uiStore = useUiStore();
 const scroll = ref({})
 
-watch(() => draftStore.setDraft, async () => {
-
-  const draft = toRaw(draftStore.setDraft)
-  const draftId = draft.draftId
-  const attachments = toRaw(draftStore.setDraft.attachments)
-
-  delete draft.draftId
-  delete draft.attachments
-
-  if (!draft.content && !draft.subject && !(draft.receiveEmail.length > 0)) {
-    await db.value.draft.delete(draftId);
-    await db.value.att.delete(draftId);
-    draftStore.refreshList++
-    return;
-  }
-
-  await db.value.draft.update(draftId, draft);
-  await db.value.att.update(draftId, {attachments: attachments});
-  draftStore.refreshList++
-}, {
-  deep: true
-})
-
 watch(() => draftStore.refreshList, async () => {
   const {list} = await getEmailList();
+    if (!scroll.value?.emailList) return
     scroll.value.emailList.length = 0
     scroll.value.handleList(list);
     scroll.value.emailList.push(...list)
 })
 
-function getEmailList() {
-  return new Promise((resolve, reject) => {
-    db.value.draft.orderBy('createTime').reverse().toArray().then(list => {
-      resolve({list})
-    })
-  })
+async function getEmailList() {
+  const list = await db.value.draft.orderBy('createTime').reverse().toArray()
+  return { list }
 }
 
-async function deleteDraft(draftIds) {
-  await db.value.draft.bulkDelete(draftIds);
-  draftStore.refreshList++
+function deleteDraft(draftIds) {
+  return draftStore.remove(draftIds)
 }
 
 async function jumpContent(email) {
   const att = await db.value.att.get(email.draftId)
-  email.attachments = att.attachments
-  uiStore.writerRef.openDraft(email);
+  uiStore.writerRef.openDraft({ ...email, attachments: att?.attachments || [] })
 }
 
 </script>

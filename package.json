@@ -1,6 +1,6 @@
 {
   "name": "smail",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "smail - Self-hosted email service (local deployment)",
   "scripts": {
@@ -10,10 +10,12 @@
     "deploy": "npx wrangler deploy",
     "deploy:web": "cd web && npx vite build --mode release",
     "deploy:all": "npm run deploy:web && npx wrangler deploy",
-    "dev:workers": "npx wrangler dev"
+    "dev:workers": "npx wrangler dev",
+    "test": "node --test server/test/*.test.mjs",
+    "db:init": "node server/scripts/init-db.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.103.0"
   }
 }

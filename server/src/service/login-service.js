@@ -6,7 +6,6 @@ import JwtUtils from '../utils/jwt-utils.js';
 import { v4 as uuidv4 } from 'uuid';
 import KvConst from '../const/kv-const.js';
 import constant from '../const/constant.js';
-import userContext from '../security/user-context.js';
 import verifyUtils from '../utils/verify-utils.js';
 import accountService from './account-service.js';
 import settingService from './setting-service.js';
@@ -38,6 +37,10 @@ const loginService = {
 
 		if (register === settingConst.register.CLOSE) {
 			throw new BizError(t('regDisabled'));
+		}
+
+		if (typeof email === 'string' && email.trim().toLowerCase() === c.env.admin?.toLowerCase()) {
+			throw new BizError(t('isRegAccount'));
 		}
 
 		if (!verifyUtils.isEmail(email)) {
@@ -199,7 +202,7 @@ const loginService = {
 		//旧的单轮 SHA-256 哈希在登录成功后升级为 PBKDF2
 		if (!noVerifyPwd && cryptoUtils.isLegacyHash(userRow.password)) {
 			const { salt, hash } = await cryptoUtils.hashPassword(password);
-			await orm(c).update(user).set({ password: hash, salt }).where(eq(user.userId, userRow.userId)).run();
+			await orm(c).update(user).set({ password: hash, salt }).where(and(eq(user.userId, userRow.userId), eq(user.password, userRow.password))).run();
 		}
 
 		return await this.issueToken(c, userRow);
@@ -250,7 +253,7 @@ const loginService = {
 
 		if (cryptoUtils.isLegacyHash(userRow.password)) {
 			const { salt, hash } = await cryptoUtils.hashPassword(password);
-			await orm(c).update(user).set({ password: hash, salt }).where(eq(user.userId, userRow.userId)).run();
+			await orm(c).update(user).set({ password: hash, salt }).where(and(eq(user.userId, userRow.userId), eq(user.password, userRow.password))).run();
 		}
 
 		const token = await this.issueToken(c, userRow);
@@ -274,29 +277,15 @@ const loginService = {
 	async issueToken(c, userRow) {
 
 		const uuid = uuidv4();
-		const jwt = await JwtUtils.generateToken(c,{ userId: userRow.userId, token: uuid });
+		const jwt = await JwtUtils.generateToken(c,{ userId: userRow.userId, token: uuid, sessionVersion: userRow.sessionVersion }, constant.TOKEN_EXPIRE);
 
-		let authInfo = await c.env.kv.get(KvConst.AUTH_INFO + userRow.userId, { type: 'json' });
-
-		if (authInfo && (authInfo.user.email === userRow.email)) {
-
-			if (authInfo.tokens.length > 10) {
-				authInfo.tokens.shift();
-			}
-
-			authInfo.tokens.push(uuid);
-
-		} else {
-
-			authInfo = {
-				tokens: [],
-				user: userRow,
-				refreshTime: dayjs().toISOString()
-			};
-
-			authInfo.tokens.push(uuid);
-
-		}
+		const previous = await c.env.kv.get(KvConst.AUTH_INFO + userRow.userId, { type: 'json' });
+		const tokens = previous?.user?.email === userRow.email ? previous.tokens.slice(-9) : [];
+		const authInfo = {
+			tokens: [...tokens, uuid],
+			user: { userId: userRow.userId, email: userRow.email },
+			refreshTime: dayjs().toISOString()
+		};
 
 		await userService.updateUserInfo(c, userRow.userId);
 
@@ -305,11 +294,12 @@ const loginService = {
 	},
 
 	async logout(c, userId) {
-		const token =userContext.getToken(c);
+		const token = c.get('sessionToken');
 		const authInfo = await c.env.kv.get(KvConst.AUTH_INFO + userId, { type: 'json' });
 		const index = authInfo.tokens.findIndex(item => item === token);
+		if (index < 0) return;
 		authInfo.tokens.splice(index, 1);
-		await c.env.kv.put(KvConst.AUTH_INFO + userId, JSON.stringify(authInfo));
+		await c.env.kv.put(KvConst.AUTH_INFO + userId, JSON.stringify(authInfo), { expirationTtl: constant.TOKEN_EXPIRE });
 	}
 
 };

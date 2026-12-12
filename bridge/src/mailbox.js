@@ -8,9 +8,6 @@
 //   <其它邮箱地址>   同一用户下其它自建邮箱的收件箱
 import { buildMessage, buildEnvelope, buildStructure } from './mime.js';
 import { simpleParser } from 'mailparser';
-import { createLogger } from './logger.js';
-
-const log = createLogger('mailbox');
 
 export const FOLDER_INBOX = 'INBOX';
 export const FOLDER_SENT = 'Sent';
@@ -43,24 +40,6 @@ export class Mailbox {
 	constructor(client, { maxMessages = 300 } = {}) {
 		this.client = client;
 		this.maxMessages = maxMessages;
-		this._r2Base = null;
-	}
-
-	async r2Base() {
-		if (this._r2Base !== null) return this._r2Base;
-		try {
-			const config = await this.client.websiteConfig();
-			const domain = config?.r2Domain || '';
-			if (!domain) {
-				this._r2Base = `${this.client.baseUrl}/attachments/`;
-			} else {
-				this._r2Base = domain.startsWith('http') ? domain.replace(/\/+$/, '') + '/' : `https://${domain.replace(/\/+$/, '')}/`;
-			}
-		} catch (err) {
-			log.warn('读取站点配置失败，附件将不可用：', err.message);
-			this._r2Base = `${this.client.baseUrl}/attachments/`;
-		}
-		return this._r2Base;
 	}
 
 	/**
@@ -130,24 +109,17 @@ export class Mailbox {
 			to.push({ address: row.toEmail, name: row.toName || '' });
 		}
 
-		const base = await this.r2Base();
-		const html = (row.content || '').replace(/\{\{domain\}\}/g, base);
+		const html = row.content || '';
 		const text = row.text || '';
-
 		const attachments = [];
 		for (const att of row.attList || []) {
-			if (!att?.key) continue;
-			try {
-				const content = await this.fetchAttachment(`${base}${att.key}`);
-				if (!content) continue;
-				attachments.push({
-					filename: att.filename || 'attachment',
-					contentType: att.mimeType || 'application/octet-stream',
-					content,
-				});
-			} catch (err) {
-				log.warn(`附件下载失败 (${att.key}):`, err.message);
-			}
+			const content = await this.client.getAttachment(session.token, emailId, att.attId);
+			attachments.push({
+				filename: att.filename || 'attachment',
+				contentType: att.mimeType || content.type || 'application/octet-stream',
+				contentId: att.contentId?.replace(/[<>\r\n]/g, ''),
+				content: Buffer.from(await content.arrayBuffer()),
+			});
 		}
 
 		const date = parseCreateTime(row.createTime);
@@ -190,14 +162,6 @@ export class Mailbox {
 			}),
 			date,
 		};
-	}
-
-	async fetchAttachment(url) {
-		const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
-		if (!response.ok) {
-			throw new Error(`HTTP ${response.status}`);
-		}
-		return Buffer.from(await response.arrayBuffer());
 	}
 
 	/**

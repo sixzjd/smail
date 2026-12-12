@@ -120,7 +120,7 @@ const clientService = {
 			return null;
 		}
 
-		const attList = await attService.selectByEmailIds(c, [row.emailId]);
+		const attList = await attService.selectAllByEmailId(c, row.emailId);
 		row.attList = attList;
 
 		return row;
@@ -228,7 +228,7 @@ const clientService = {
 			isDel: target.isDel,
 		}).returning().get();
 
-		const attList = await attService.selectByEmailIds(c, [source.emailId]);
+		const attList = await attService.selectAllByEmailId(c, source.emailId);
 
 		if (attList.length) {
 			await orm(c).insert(att).values(attList.map(item => ({

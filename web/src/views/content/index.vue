@@ -22,10 +22,10 @@
           <Icon v-if="email.isStar" icon="fluent-color:star-16" width="18" height="18" />
           <Icon v-else icon="solar:star-line-duotone" width="16" height="16" />
         </button>
-        <button class="toolbar-btn" v-if="emailStore.contentData.showReply" v-perm="'email:send'" @click="openReply" aria-label="Reply">
+        <button class="toolbar-btn" v-if="emailStore.contentData.showReply" v-perm="'email:send'" :disabled="!detailLoaded || composing" @click="openReply" aria-label="Reply">
           <Icon icon="la:reply" width="18" height="18" />
         </button>
-        <button class="toolbar-btn" v-if="emailStore.contentData.showReply" v-perm="'email:send'" @click="openForward" aria-label="Forward">
+        <button class="toolbar-btn" v-if="emailStore.contentData.showReply" v-perm="'email:send'" :disabled="!detailLoaded || composing" @click="openForward" aria-label="Forward">
           <Icon icon="iconoir:arrow-up-right" width="17" height="17" />
         </button>
       </div>
@@ -48,11 +48,12 @@
               <span class="sender-addr">&lt;{{ email.sendEmail }}&gt;</span>
             </div>
             <div class="meta-row">
-              <span class="meta-label">{{ $t('from') }}</span>
-            </div>
-            <div class="meta-row">
               <span class="meta-label">{{ $t('recipient') }}</span>
               <span class="meta-value">{{ formateReceive(email.recipient) }}</span>
+            </div>
+            <div class="meta-row" v-if="formateReceive(email.cc)">
+                <span class="meta-label">{{ $t('cc') }}</span>
+                <span class="meta-value">{{ formateReceive(email.cc) }}</span>
             </div>
             <div class="meta-row">
               <span class="meta-value meta-date">{{ formatDetailDate(email.createTime) }}</span>
@@ -61,7 +62,8 @@
         </div>
 
         <!-- Status banners -->
-        <div v-if="email.status === 3" class="status-banner status-banner--error">
+        <div v-if="email.status === 9" class="status-banner">{{ t('composeUnconfirmed') }}</div>
+        <div v-if="email.status === 3 || email.status === 8" class="status-banner status-banner--error">
           <s-tag type="danger">Error</s-tag>
           <span>{{ toMessage(email.message) }}</span>
         </div>
@@ -73,31 +75,31 @@
         </div>
 
         <!-- Email body -->
-        <div class="email-body" :class="{ 'email-body--no-att': !email.attList || email.attList.length === 0 }">
-          <ShadowHtml class="email-html" :html="formatImage(email.content)" v-if="email.content" />
+        <div class="email-body" :class="{ 'email-body--no-att': !attachments.length }">
+          <ShadowHtml class="email-html" :html="email.content" :email="email" :admin-view="adminView" v-if="email.content" />
           <pre v-else class="email-text">{{ email.text }}</pre>
         </div>
 
         <!-- Attachments -->
-        <div class="attachments" v-if="email.attList && email.attList.length > 0">
+        <div class="attachments" v-if="attachments.length > 0">
           <div class="att-header">
             <span class="att-label">{{ $t('attachments') }}</span>
-            <span class="att-count">{{ $t('attCount', { total: email.attList.length }) }}</span>
+            <span class="att-count">{{ $t('attCount', { total: attachments.length }) }}</span>
           </div>
           <div class="att-grid">
-            <div class="att-card" v-for="att in email.attList" :key="att.attId">
-              <div class="att-card-icon" @click="showImage(att.key)">
+            <div class="att-card" v-for="att in attachments" :key="att.attId">
+              <div class="att-card-icon" @click="showImage(att)">
                 <Icon v-bind="getIconByName(att.filename)" />
               </div>
-              <div class="att-card-name" @click="showImage(att.key)" :title="att.filename">
+              <div class="att-card-name" @click="showImage(att)" :title="att.filename">
                 {{ att.filename }}
               </div>
               <div class="att-card-size">{{ formatBytes(att.size) }}</div>
               <div class="att-card-actions">
-                <Icon v-if="isImage(att.filename)" icon="hugeicons:view" width="18" height="18" @click="showImage(att.key)" />
-                <a :href="cvtR2Url(att.key)" download>
+                <Icon v-if="isImage(att.filename)" icon="hugeicons:view" width="18" height="18" @click="showImage(att)" />
+                <button class="att-download" type="button" :aria-label="att.filename" @click="downloadAttachment(att)">
                   <Icon icon="system-uicons:push-down" width="18" height="18" />
-                </a>
+                </button>
               </div>
             </div>
           </div>
@@ -109,14 +111,14 @@
     <Teleport to="body">
       <div v-if="showPreview" class="img-preview-mask" @click="showPreview = false">
         <button class="img-preview-close" @click="showPreview = false">&times;</button>
-        <img :src="srcList[0]" class="img-preview-img" @click.stop />
+        <img :src="previewUrl" class="img-preview-img" @click.stop />
       </div>
     </Teleport>
   </div>
 </template>
 <script setup>
 import ShadowHtml from '@/components/shadow-html/index.vue'
-import {computed, reactive, ref, watch, onMounted, onUnmounted} from "vue";
+import {computed, ref, watch, onMounted, onUnmounted} from "vue";
 import {useRouter} from 'vue-router'
 import { toast } from '@/components/ui/toast.js'
 import { confirm } from '@/components/ui/confirm.js'
@@ -126,8 +128,8 @@ import {useEmailStore} from "@/store/email.js";
 import {useAccountStore} from "@/store/account.js";
 import {formatDetailDate} from "@/utils/day.js";
 import {starAdd, starCancel} from "@/request/star.js";
-import {getExtName, formatBytes} from "@/utils/file-utils.js";
-import {cvtR2Url, formatImage} from "@/utils/convert.js";
+import {getExtName, formatBytes, fileToBase64} from "@/utils/file-utils.js";
+import {readAttachment, composeContent} from "@/utils/attachments.js";
 import {getIconByName} from "@/utils/icon-utils.js";
 import {allEmailDelete} from "@/request/all-email.js";
 import {useUiStore} from "@/store/ui.js";
@@ -150,7 +152,19 @@ const deletePerm = computed(() => {
 })
 const email = emailStore.contentData.email
 const showPreview = ref(false)
-const srcList = reactive([])
+const previewUrl = ref('')
+const adminView = computed(() => emailStore.contentData.delType === 'physics')
+const attachments = computed(() => (email.attList || []).filter(att => att.type !== 1))
+const controller = new AbortController()
+let previewRequest = 0
+watch(showPreview, visible => {
+  if (!visible) clearPreview()
+})
+function clearPreview() {
+  previewRequest++
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  previewUrl.value = ''
+}
 const detailLoaded = ref(false)
 
 const { t } = useI18n()
@@ -165,7 +179,7 @@ onMounted(async () => {
     emailRead([email.emailId]);
   }
   try {
-    const data = await emailDetail(email.emailId);
+    const data = await emailDetail(email.emailId, adminView.value);
     if (data) {
       Object.assign(email, data);
     }
@@ -177,39 +191,90 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  controller.abort()
+  clearPreview()
   emailStore.contentData.showUnread = false;
   // showRestore 由 trash 视图置 true，若不在此复位，之后从收件箱打开邮件
   // 也会看到「恢复」按钮（content 不在 keep-alive include 里，卸载必定触发）。
   emailStore.contentData.showRestore = false;
 })
 
-function openReply() {
-  uiStore.writerRef.openReply(email)
+const composing = ref(false)
+async function compose(forward) {
+  if (composing.value) return
+  composing.value = true
+  try {
+    const { signal } = controller
+    const content = await composeContent(email, adminView.value, signal)
+    const prepared = { ...email, content }
+    if (forward) {
+      prepared.forwardAttachments = []
+      for (const att of attachments.value) {
+        const blob = await readAttachment(email.emailId, att.attId, adminView.value, signal)
+        prepared.forwardAttachments.push({
+          filename: att.filename, size: blob.size, contentType: blob.type, content: await fileToBase64(blob)
+        })
+      }
+    }
+    if (!signal.aborted) {
+      if (forward) uiStore.writerRef.openForward(prepared)
+      else uiStore.writerRef.openReply(prepared)
+    }
+  } catch {
+    if (!controller.signal.aborted) toast(t('reqFailErrorMsg'), 'error')
+  } finally {
+    composing.value = false
+  }
 }
 
-function openForward() {
-  uiStore.writerRef.openForward(email)
-}
+function openReply() { return compose(false) }
+function openForward() { return compose(true) }
 
 function toMessage(message) {
   return  message ? JSON.parse(message).message : '';
 }
 
-function showImage(key) {
-  if (!isImage(key)) return;
-  const url = cvtR2Url(key)
-  srcList.length = 0
-  srcList.push(url)
-  showPreview.value = true
+async function showImage(att) {
+  if (!isImage(att.filename)) return
+  clearPreview()
+  const request = previewRequest
+  try {
+    const blob = await readAttachment(email.emailId, att.attId, adminView.value, controller.signal)
+    if (request !== previewRequest || controller.signal.aborted) return
+    previewUrl.value = URL.createObjectURL(blob)
+    showPreview.value = true
+  } catch {
+    if (!controller.signal.aborted) toast(t('reqFailErrorMsg'), 'error')
+  }
+}
+
+async function downloadAttachment(att) {
+  try {
+    const blob = await readAttachment(email.emailId, att.attId, adminView.value, controller.signal)
+    if (controller.signal.aborted) return
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = att.filename || 'attachment'
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+  } catch {
+    if (!controller.signal.aborted) toast(t('reqFailErrorMsg'), 'error')
+  }
 }
 
 function isImage(filename) {
-  return ['png', 'jpg', 'jpeg', 'bmp', 'gif','jfif'].includes(getExtName(filename))
+  return ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'jfif', 'webp', 'avif'].includes(getExtName(filename || ''))
 }
 
 function formateReceive(recipient) {
-  recipient = JSON.parse(recipient)
-  return recipient.map(item => item.address).join(', ')
+  if (!recipient) return ''
+  if (typeof recipient === 'string') {
+    try { recipient = JSON.parse(recipient) } catch { return recipient }
+  }
+  if (!Array.isArray(recipient)) return ''
+  return recipient.map(item => item.address || item).join(', ')
 }
 
 function changeStar() {
@@ -571,7 +636,11 @@ const handleDelete = async () => {
   color: var(--s-muted);
   padding-left: 4px;
 
-  a {
+  .att-download {
+    border: 0;
+    background: none;
+    padding: 0;
+    cursor: pointer;
     color: inherit;
     display: flex;
     align-items: center;

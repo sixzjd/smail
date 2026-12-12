@@ -1,6 +1,10 @@
 import orm from '../entity/orm.js';
+import email from '../entity/email.js';
+import BizError from '../error/biz-error.js';
+import { t } from '../i18n/i18n.js';
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from '../const/send-limits.js';
 import { att } from '../entity/att.js';
-import { and, eq, isNull, inArray, desc } from 'drizzle-orm';
+import { and, eq, isNull, inArray, getTableColumns } from 'drizzle-orm';
 import r2Service from './r2-service.js';
 import constant from '../const/constant.js';
 import fileUtils from '../utils/file-utils.js';
@@ -9,6 +13,42 @@ import { parseHTML } from 'linkedom';
 import { v4 as uuidv4 } from 'uuid';
 import domainUtils from '../utils/domain-uitls.js';
 import settingService from "./setting-service.js";
+
+function storedImageKey(src, storageDomain, appOrigin) {
+	const prefixes = ['{{domain}}', '/api/oss/', '/', ''];
+	for (const base of [storageDomain, appOrigin]) {
+		if (base) prefixes.unshift(base + '/', base + '/api/oss/');
+	}
+	for (const prefix of prefixes) {
+		if (src.startsWith(prefix + constant.ATTACHMENT_PREFIX)) return src.slice(prefix.length);
+	}
+	return null;
+}
+
+function overSize() {
+	return new BizError(t('sendAttachmentSize'), 422);
+}
+
+async function readLimited(object, remaining) {
+	if (Number(object.headers.get('Content-Length')) > remaining) {
+		await object.body.cancel();
+		throw overSize();
+	}
+	const reader = object.body.getReader();
+	const chunks = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > remaining) {
+			await reader.cancel();
+			throw overSize();
+		}
+		chunks.push(value);
+	}
+	return new Blob(chunks).arrayBuffer();
+}
 
 const attService = {
 
@@ -47,102 +87,84 @@ const attService = {
 		).all();
 	},
 
-	async toImageUrlHtml(c, content) {
+	selectAllByEmailId(c, emailId) {
+		return orm(c).select().from(att).where(eq(att.emailId, emailId)).all();
+	},
 
+	findForMessage(c, emailId, attId, ownerId) {
+		const ownership = ownerId === null ? undefined : eq(email.userId, ownerId);
+		return orm(c).select(getTableColumns(att)).from(att)
+			.innerJoin(email, and(eq(email.emailId, att.emailId), eq(email.userId, att.userId)))
+			.where(and(eq(att.emailId, emailId), eq(att.attId, attId), ownership)).get();
+	},
+
+	async restoreContentIds(c, row) {
+		if (!row.content || !row.attList.length) return;
 		const { r2Domain } = await settingService.query(c);
+		const { document } = parseHTML(row.content);
+		for (const img of document.querySelectorAll('img[src]')) {
+			const src = img.getAttribute('src');
+			const key = storedImageKey(src, domainUtils.toOssDomain(r2Domain), new URL(c.req.url).origin);
+			if (!key) continue;
+			const item = row.attList.find(att => att.key === key && att.contentId)
+				|| row.attList.find(att => att.key === key);
+			if (!item) {
+				img.removeAttribute('src');
+				continue;
+			}
+			item.contentId = item.contentId?.replace(/^<|>$/g, '').replace(/[\r\n<>]/g, '') || 'att-' + item.attId + '@smail';
+			img.setAttribute('src', 'cid:' + item.contentId);
+		}
+		row.content = document.toString();
+	},
 
-		const { document } = parseHTML(content);
-
+	async toImageUrlHtml(c, content, userId, remaining = MAX_ATTACHMENT_BYTES) {
+		const { r2Domain } = await settingService.query(c);
+		const storageDomain = domainUtils.toOssDomain(r2Domain);
+		const appOrigin = c.req?.url && new URL(c.req.url).origin;
+		const { document } = parseHTML(content || '');
 		const images = Array.from(document.querySelectorAll('img'));
-
-		let imageDataList = [];
+		const imageDataList = [];
 
 		for (const img of images) {
-
-			//邮件正文base64图片转cid附件
-			const src = img.getAttribute('src');
-			if (src && src.startsWith('data:image')) {
-				const file = fileUtils.base64ToFile(src);
-				const buff = await file.arrayBuffer();
-				const cid = uuidv4().replace(/-/g, '');
-				const key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(buff) + fileUtils.getExtFileName(file.name);
-
-				img.setAttribute('src', 'cid:' + cid);
-
-				const attData = {};
-				attData.key = key;
-				attData.filename = file.name;
-				attData.mimeType = file.type;
-				attData.size = file.size;
-				attData.buff = buff;
-				attData.content = fileUtils.base64ToDataStr(src);
-				attData.contentId = cid;
-
-				imageDataList.push(attData);
+			const src = img.getAttribute('src') || '';
+			const key = storedImageKey(src, storageDomain, appOrigin);
+			if (src.startsWith('data:image') || key) {
+				if (imageDataList.length >= MAX_ATTACHMENTS) throw new BizError(t('imageAttLimit'), 422);
+				let data;
+				if (key) {
+					// Older drafts can still refer to stored keys. Authenticate the owning
+					// message before looking up bytes in the deduplicated object store.
+					const row = await orm(c).select(getTableColumns(att)).from(att)
+						.innerJoin(email, and(eq(email.emailId, att.emailId), eq(email.userId, att.userId)))
+						.where(and(eq(att.key, key), eq(email.userId, userId))).limit(1).get();
+					if (!row) throw new BizError(t('unauthorized'), 403);
+					if (row.size > remaining) throw overSize();
+					const object = await r2Service.getObj(c, key);
+					if (!object) throw new BizError(t('fileNotExist'), 404);
+					const content = await readLimited(object, remaining);
+					data = { key, size: content.byteLength, filename: row.filename, mimeType: row.mimeType, content };
+				} else {
+					const encoded = fileUtils.base64ToDataStr(src);
+					if (encoded.length > 4 * Math.ceil(remaining / 3)) throw overSize();
+					const file = fileUtils.base64ToFile(src);
+					if (file.size > remaining) throw overSize();
+					const buff = await file.arrayBuffer();
+					const key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(buff) + fileUtils.getExtFileName(file.name);
+					data = { key, size: file.size, filename: file.name, mimeType: file.type, buff, content: encoded };
+				}
+				remaining -= data.size;
+				data.contentId = uuidv4().replace(/-/g, '');
+				data.type = attConst.type.EMBED;
+				img.setAttribute('src', 'cid:' + data.contentId);
+				imageDataList.push(data);
 			}
 
-			//邮件正文站内图片转cid附件
-			if (src && (src.startsWith(domainUtils.toOssDomain(r2Domain)) || src.startsWith('attachments/'))) {
-
-				const cid = uuidv4().replace(/-/g, '')
-				img.setAttribute('src', 'cid:' + cid);
-
-				const attData = {};
-
-				if (src.startsWith(domainUtils.toOssDomain(r2Domain))) {
-					attData.key = src.replace(domainUtils.toOssDomain(r2Domain) + '/','');
-				}
-
-				if (src.startsWith('attachments/')) {
-					attData.key = src;
-				}
-
-				attData.contentId = cid;
-				attData.type = attConst.type.EMBED;
-				imageDataList.push(attData);
-
-			}
-
-			const hasInlineWidth = img.hasAttribute('width');
 			const style = img.getAttribute('style') || '';
-			const hasStyleWidth = /(^|\s)width\s*:\s*[^;]+/.test(style);
-
-			if (!hasInlineWidth && !hasStyleWidth) {
-				const newStyle = (style ? style.trim().replace(/;$/, '') + '; ' : '') + 'max-width: 100%;';
-				img.setAttribute('style', newStyle);
+			if (!img.hasAttribute('width') && !/(^|\s)width\s*:\s*[^;]+/.test(style)) {
+				img.setAttribute('style', (style ? style.trim().replace(/;$/, '') + '; ' : '') + 'max-width: 100%;');
 			}
 		}
-
-		//查询已有内嵌url图片信息
-		const keys = [...new Set(imageDataList.filter(item => !item.content).map(item => item.key))];
-		const dbImageList  = await this.selectOneByKeys(c, keys);
-
-		//设置给当前附件
-		await Promise.all(imageDataList.map(async image => {
-			if (image.content) {
-				return;
-			}
-
-			const dbImage = dbImageList.find(dbImage => image.key === dbImage.key);
-			if (!dbImage) {
-				return;
-			}
-
-			image.size = dbImage.size;
-			image.filename = dbImage.filename;
-			image.mimeType = dbImage.mimeType;
-			image.contentType = dbImage.mimeType;
-
-			const obj = await r2Service.getObj(c, image.key);
-			if (!obj) {
-				return;
-			}
-
-			image.content = obj instanceof ArrayBuffer ? obj : await obj.arrayBuffer();
-		}))
-
-		imageDataList = imageDataList.filter(image => image.content);
-
 		return { imageDataList, html: document.toString() };
 	},
 
@@ -157,7 +179,7 @@ const attService = {
 			attData.key = att.key;
 			attData.size = att.buff.length;
 			attData.filename = att.filename;
-			attData.mimeType = att.type;
+			attData.mimeType = att.contentType || att.type || 'application/octet-stream';
 			attData.type = attConst.type.ATT;
 			attDataList.push(attData);
 		}
@@ -166,7 +188,7 @@ const attService = {
 
 		for (let att of attList) {
 			await r2Service.putObj(c, att.key, att.buff, {
-				contentType: att.type,
+				contentType: att.contentType || att.type || 'application/octet-stream',
 				contentDisposition: `attachment;filename=${att.filename}`
 			});
 		}
@@ -266,12 +288,6 @@ const attService = {
 		await this.removeAttByField(c, "account_id", [accountId])
 	},
 
-	selectOneByKeys(c, keys) {
-		if (!keys || keys.length === 0) {
-			return []
-		}
-		return orm(c).select().from(att).where(inArray(att.key, keys)).orderBy(desc(att.attId)).groupBy(att.key).all();
-	}
 };
 
 export default attService;

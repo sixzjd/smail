@@ -5,10 +5,13 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { hydrateImages } from '@/utils/attachments.js'
 import DOMPurify from 'dompurify'
 
 const props = defineProps({
+  email: { type: Object, required: true },
+  adminView: Boolean,
   html: {
     type: String,
     required: true
@@ -18,6 +21,16 @@ const props = defineProps({
 const container = ref(null)
 const contentBox = ref(null)
 let shadowRoot = null
+let imageController
+let objectUrls = []
+
+function releaseImages() {
+  imageController?.abort()
+  objectUrls.forEach(url => URL.revokeObjectURL(url))
+  objectUrls = []
+}
+
+onBeforeUnmount(releaseImages)
 
 //过滤 CSS 值中的危险字符，防止 style 属性注入
 function safeStyle(style) {
@@ -37,6 +50,20 @@ function updateContent() {
     ADD_TAGS: ['style'],
     FORBID_TAGS: ['iframe', 'object', 'embed', 'form']
   });
+
+  releaseImages()
+  imageController = new AbortController()
+  const signal = imageController.signal
+  const template = document.createElement('template')
+  template.innerHTML = cleanedHtml
+  hydrateImages(template.content, props.email, props.adminView, blob => {
+    if (signal.aborted) return ''
+    const url = URL.createObjectURL(blob)
+    objectUrls.push(url)
+    return url
+  }, signal).catch(error => {
+    if (!signal.aborted) console.error(error)
+  })
 
   // 3. 将 body 的 style 应用到 .shadow-content
   shadowRoot.innerHTML = `
@@ -82,9 +109,10 @@ function updateContent() {
 
     </style>
     <div class="shadow-content">
-      ${cleanedHtml}
+
     </div>
   `;
+  shadowRoot.querySelector('.shadow-content').append(template.content)
 }
 
 function autoScale() {
@@ -112,7 +140,7 @@ onMounted(() => {
   autoScale()
 })
 
-watch(() => props.html, () => {
+watch(() => [props.html, props.email.attList, props.adminView], () => {
   updateContent()
   autoScale()
 })

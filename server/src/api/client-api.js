@@ -5,6 +5,7 @@
 // /api/client/append  —— IMAP COPY / APPEND 的落点（把邮件放进某个文件夹）
 // /api/client/config  —— 客户端连接参数（IMAP/SMTP 主机与端口），前端「客户端登录」页读取
 import app from '../hono.js';
+import attService from '../service/att-service.js';
 import clientService from '../service/client-service.js';
 import accountService from '../service/account-service.js';
 import result from '../model/result.js';
@@ -18,6 +19,7 @@ app.post('/api/client/login', async (c) => {
 app.get('/api/client/email', async (c) => {
 	const emailId = Number(c.req.query('emailId'));
 	const row = await clientService.getEmail(c, emailId, userContext.getUserId(c));
+	if (row) await attService.restoreContentIds(c, row);
 	return c.json(result.ok(row));
 });
 

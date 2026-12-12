@@ -61,7 +61,11 @@ const userService = {
 			throw new BizError(t('pwdMinLength'));
 		}
 		const { salt, hash } = await cryptoUtils.hashPassword(password);
-		await orm(c).update(user).set({ password: hash, salt: salt }).where(eq(user.userId, userId)).run();
+		await orm(c).update(user).set({ password: hash, salt, sessionVersion: sql`${user.sessionVersion} + 1` }).where(eq(user.userId, userId)).run();
+	},
+
+	async revokeSessions(c, userId) {
+		await orm(c).update(user).set({ sessionVersion: sql`${user.sessionVersion} + 1` }).where(eq(user.userId, userId)).run();
 	},
 
 	selectByEmail(c, email) {

@@ -19,3 +19,8 @@ app.delete('/api/my/delete', async (c) => {
 });
 
 
+
+app.post('/api/my/logout-all', async c => {
+	await userService.revokeSessions(c, userContext.getUserId(c));
+	return c.json(result.ok());
+});

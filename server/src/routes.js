@@ -13,7 +13,6 @@ import './api/resend-api.js';
 import './api/my-api.js';
 import './api/role-api.js';
 import './api/all-email-api.js';
-import './api/init-api.js';
 import './api/analysis-api.js';
 import './api/reg-key-api.js';
 import './api/public-api.js';

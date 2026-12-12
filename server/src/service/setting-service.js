@@ -14,9 +14,11 @@ const settingService = {
 
 	async refresh(c) {
 		const settingRow = await orm(c).select().from(setting).get();
+		if (!settingRow) throw new BizError('Database not initialized. Run npm run db:init.');
 		settingRow.resendTokens = JSON.parse(settingRow.resendTokens);
-		c.set('setting', settingRow);
+		c.set?.('setting', settingRow);
 		await c.env.kv.put(KvConst.SETTING, JSON.stringify(settingRow));
+		return settingRow;
 	},
 
 	async query(c) {
@@ -25,11 +27,8 @@ const settingService = {
 			return c.get('setting')
 		}
 
-		const setting = await c.env.kv.get(KvConst.SETTING, { type: 'json' });
+		const setting = await c.env.kv.get(KvConst.SETTING, { type: 'json' }) ?? await this.refresh(c);
 
-		if (!setting) {
-			throw new BizError('数据库未初始化 Database not initialized.');
-		}
 
 		let domainList = c.env.domain;
 

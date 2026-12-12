@@ -21,8 +21,6 @@ export class SmailClient {
 		this.baseUrl = String(baseUrl).replace(/\/+$/, '');
 		this.timeout = timeout;
 		this.keepAlive = keepAlive;
-		// 站点配置（r2Domain 等）只取一次
-		this._websiteConfig = null;
 	}
 
 	async request(method, path, { query, body, token } = {}) {
@@ -76,10 +74,18 @@ export class SmailClient {
 		return data;
 	}
 
-	async websiteConfig() {
-		if (this._websiteConfig) return this._websiteConfig;
-		this._websiteConfig = await this.request('GET', '/api/setting/websiteConfig');
-		return this._websiteConfig;
+	async getAttachment(token, emailId, attId) {
+		const url = new URL('/api/email/attachment', this.baseUrl);
+		url.search = new URLSearchParams({ emailId, attId }).toString();
+		const response = await fetch(url, {
+			headers: { Authorization: token },
+			redirect: 'error',
+			signal: AbortSignal.timeout(this.timeout),
+		});
+		if (!response.ok || response.headers.get('X-Smail-Attachment') !== '1') {
+			throw new SmailError('附件读取失败', response.status);
+		}
+		return response.blob();
 	}
 
 	async listEmails(token, { type, accountId, emailId = 9999999999, size = 50, timeSort = 0, allReceive = 0 }) {
