@@ -88,6 +88,7 @@ export const guide = {
     pricing: '查看 R2 免费额度与计费规则', storageQuestion: '附件占空间吗？',
     storageTitle: '存储与用量', storage: [
       ['附件存在哪里？', '收件和已发送中的附件都会占用空间。R2 标准存储每月含 10 GB·月免费额度，按账号合计。系统设置的「存储类型」显示当前后端。完整配置 S3 兼容存储时优先用 S3，其次是绑定的 R2，最后回退到 KV。邮件附件通过已登录的邮件页面读取，登录背景图可公开显示。请关闭存储桶和对象域名的公共读取权限。更换后端前需要迁移现有对象，才能继续读取历史邮件中的附件。'],
+      ['附件会自动过期吗？', 'smail 默认不按时间删除附件。移到回收站后，附件仍占用空间。彻底删除最后一封引用该文件的邮件时，系统会尝试删除文件。建议定期检查回收站，确认不再需要后再彻底删除。直接按文件年龄清理存储桶，可能导致保留的邮件无法下载附件。'],
       ['下载失败怎么办？', '重新登录后从邮件详情重试。若旧邮件仍无法下载，请管理员核对当前存储绑定、文件是否已迁移及原始对象是否仍存在。'],
       ['用量和额度在哪里看？', 'smail 分析页展示收发件数、用户与邮箱数和趋势。要查看已用字节与读写次数，请在 Cloudflare 控制台分别打开该实例的 D1、KV 和 R2 资源。使用外部 S3 时请查看对应服务商的用量。发信额度还受角色和发信服务套餐限制。']
     ],
@@ -135,6 +136,7 @@ export const guide = {
     pricing: 'R2 free allowances and pricing', storageQuestion: 'Do attachments use storage?',
     storageTitle: 'Storage and usage', storage: [
       ['Where are files stored?', 'Incoming and sent attachments use storage. R2 Standard includes 10 GB-month per account each month. Storage Location in System Settings shows the active backend. A fully configured S3-compatible backend takes precedence, followed by a bound R2 bucket, then KV. Messages serve files through authenticated reads. Login backgrounds can be displayed publicly. Disable public access to the bucket and its object domain. Migrate existing objects before switching backends so older attachments remain available.'],
+      ['Do attachments expire?', 'By default, smail keeps attachments while a message references them, including messages in Trash. When you permanently delete the last message that uses a file, smail tries to remove the file from storage. Review Trash periodically and permanently delete only messages you no longer need. Age-based deletion rules on the bucket can break downloads in messages you keep.'],
       ['Why did a download fail?', 'Sign in again and reopen the message. If an older file still fails, ask the operator to check the storage bindings, migration and original object.'],
       ['Where can I check quotas?', 'The smail analytics page counts messages, users and mailboxes and shows trends. For storage bytes and operations, open your D1, KV and R2 resources in the Cloudflare dashboard. For external S3, check the provider’s usage dashboard. Roles and outbound provider plans also limit how much mail you can send.']
     ],

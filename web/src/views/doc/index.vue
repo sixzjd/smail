@@ -2,11 +2,11 @@
   <div class="doc-page" :lang="ui.lang">
     <header class="doc-header">
       <div class="wrap masthead">
-        <a class="brand" href="#top" :aria-label="ui.heading">
+        <RouterLink class="brand" to="/inbox" :aria-label="'smail · ' + ui.openInbox">
           <img src="/smail-icon.svg" alt="" width="32" height="32">
           <strong>smail</strong>
           <span>{{ ui.docs }}</span>
-        </a>
+        </RouterLink>
         <div class="header-links">
           <button type="button" @click="toggleLanguage" :lang="locale === 'zh' ? 'en' : 'zh-CN'">{{ ui.switchLabel }}</button>
           <a :href="links.repo">GitHub</a>
@@ -169,6 +169,7 @@ onMounted(() => {
 .masthead { justify-content: space-between; height: 62px; }
 .brand { gap: 9px; }
 .brand strong, footer strong { font: 800 24px/1 var(--s-font-display); letter-spacing: -.06em; color: var(--s-ink); }
+.brand strong::first-letter, .intro h1::first-letter, footer strong::first-letter { color: var(--s-accent); }
 .brand span { border-left: 1px solid var(--s-line); padding-left: 12px; margin-left: 3px; font-size: 14px; color: var(--s-ink-secondary); }
 .header-links { gap: 18px; }
 .header-links a, .header-links button { color: var(--s-ink); font: 600 14px/1.2 var(--s-font-body); padding-block: 13px; }
