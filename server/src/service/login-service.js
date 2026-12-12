@@ -39,6 +39,10 @@ const loginService = {
 			throw new BizError(t('regDisabled'));
 		}
 
+		const regVerifyOpen = registerVerify === settingConst.registerVerify.OPEN ||
+			(registerVerify === settingConst.registerVerify.COUNT && await verifyRecordService.isOpenRegVerify(c, regVerifyCount));
+		if (regVerifyOpen) await turnstileService.verify(c, token, 'register');
+
 		if (typeof email === 'string' && email.trim().toLowerCase() === c.env.admin?.toLowerCase()) {
 			throw new BizError(t('isRegAccount'));
 		}
@@ -111,20 +115,6 @@ const loginService = {
 				throw new BizError(t('noDomainPermReg'),403)
 			}
 
-		}
-
-		let regVerifyOpen = false
-
-		if (registerVerify === settingConst.registerVerify.OPEN) {
-			regVerifyOpen = true
-			await turnstileService.verify(c,token)
-		}
-
-		if (registerVerify === settingConst.registerVerify.COUNT) {
-			regVerifyOpen = await verifyRecordService.isOpenRegVerify(c, regVerifyCount);
-			if (regVerifyOpen) {
-				await turnstileService.verify(c,token)
-			}
 		}
 
 		const { salt, hash } = await cryptoUtils.hashPassword(password);

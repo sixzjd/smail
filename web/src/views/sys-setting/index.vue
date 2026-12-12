@@ -220,6 +220,11 @@
             <div class="card-title">{{ $t('turnstileSetting') }}</div>
             <div class="card-content">
               <div class="setting-item">
+                <div><span>{{ $t('loginVerification') }}</span></div>
+                <div><s-switch :model-value="setting.loginVerify === 0" :disabled="settingLoading"
+                  :aria-label="$t('loginVerification')" @update:modelValue="toggleLoginVerify" /></div>
+              </div>
+              <div class="setting-item">
                 <div><span>{{ $t('signUpVerification') }}</span></div>
                 <div>
                   <s-button class="opt-button" size="sm" type="ghost" @click="openRegVerifyCount">
@@ -364,7 +369,7 @@
       <s-modal v-model="turnstileShow" :title="$t('addTurnstileSecret')" size="sm" @close="turnstileForm.secretKey = '';turnstileForm.siteKey = ''">
         <div class="s-form">
           <s-input type="text" placeholder="Site Key" v-model="turnstileForm.siteKey"/>
-          <s-input type="text" placeholder="Secret Key" v-model="turnstileForm.secretKey"/>
+          <s-input type="password" placeholder="Secret Key" v-model="turnstileForm.secretKey"/>
           <s-button type="primary" block :loading="settingLoading" @click="saveTurnstileKey">{{ $t('save') }}</s-button>
         </div>
       </s-modal>
@@ -792,6 +797,7 @@ function getSettings() {
   settingReady.value = false
   settingQuery().then(settingData => {
     setting.value = settingData
+    backupSetting()
     settingStore.domainList = settingData.domainList;
     resendTokenForm.domain = setting.value.domainList[0]
     loginOpacity.value = setting.value.loginOpacity
@@ -1155,10 +1161,16 @@ async function delBackground() {
   }
 }
 
+function toggleLoginVerify(enabled) {
+  if (!settingReady.value || settingLoading.value) return
+  backupSetting()
+  changeField('loginVerify', enabled ? 0 : 1)
+}
+
 function saveTurnstileKey() {
   const settingForm = {}
-  settingForm.siteKey = turnstileForm.siteKey
-  settingForm.secretKey = turnstileForm.secretKey
+  settingForm.siteKey = turnstileForm.siteKey.trim()
+  settingForm.secretKey = turnstileForm.secretKey.trim()
   editSetting(settingForm)
 }
 

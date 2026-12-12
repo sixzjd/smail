@@ -134,6 +134,7 @@ export default {
 			return;
 		}
 
+		await env.db.prepare('DELETE FROM auth_window WHERE expires <= unixepoch()').run();
 		await verifyRecordService.clearRecord({ env });
 		await userService.resetDaySendCount({ env });
 		await emailService.completeReceiveAll({ env });

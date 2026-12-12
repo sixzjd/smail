@@ -77,13 +77,13 @@ const accountService = {
 
 		if (addEmailVerify === settingConst.addEmailVerify.OPEN) {
 			addVerifyOpen = true
-			await turnstileService.verify(c, token);
+			await turnstileService.verify(c, token, 'mailbox');
 		}
 
 		if (addEmailVerify === settingConst.addEmailVerify.COUNT) {
 			addVerifyOpen = await verifyRecordService.isOpenAddVerify(c, addVerifyCount);
 			if (addVerifyOpen) {
-				await turnstileService.verify(c,token)
+				await turnstileService.verify(c, token, 'mailbox')
 			}
 		}
 

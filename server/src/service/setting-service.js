@@ -125,6 +125,11 @@ const settingService = {
 
 	async set(c, params) {
 		const settingData = await this.query(c);
+		const merged = { ...settingData, ...params };
+		const enabled = merged.loginVerify === 0 || [0, 2].includes(merged.registerVerify) || [0, 2].includes(merged.addEmailVerify);
+		if (enabled && (!merged.siteKey?.trim() || !merged.secretKey?.trim())) {
+			throw new BizError(t('needTurnstileKeys'), 422);
+		}
 		let resendTokens = { ...settingData.resendTokens, ...params.resendTokens };
 		Object.keys(resendTokens).forEach(domain => {
 			if (!resendTokens[domain]) delete resendTokens[domain];
@@ -213,6 +218,7 @@ const settingService = {
 			addEmail: settingRow.addEmail,
 			autoRefresh: settingRow.autoRefresh,
 			addEmailVerify: settingRow.addEmailVerify,
+			loginVerify: settingRow.loginVerify ?? 1,
 			registerVerify: settingRow.registerVerify,
 			send: settingRow.send,
 			r2Domain: settingRow.r2Domain,

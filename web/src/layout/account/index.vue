@@ -102,16 +102,9 @@
             </div>
           </div>
         </div>
+        <HumanCheck v-if="showAdd && verifyShow" ref="mailboxCheck"
+          :site-key="settingStore.settings.siteKey" action="mailbox" />
         <s-button type="primary" block @click="submit" :loading="addLoading">{{ $t('add') }}</s-button>
-      </div>
-      <div
-        class="add-email-turnstile"
-        :class="verifyShow ? 'turnstile-show' : 'turnstile-hide'"
-        :data-sitekey="settingStore.settings.siteKey"
-        data-callback="onTurnstileSuccess"
-        data-error-callback="onTurnstileError"
-      >
-        <span style="font-size: 12px; color: var(--s-danger)" v-if="botJsError">{{ $t('verifyModuleFailed') }}</span>
       </div>
     </s-modal>
 
@@ -126,7 +119,7 @@
 </template>
 <script setup>
 import {Icon} from "@iconify/vue";
-import {computed, nextTick, reactive, ref, watch} from "vue";
+import {computed, reactive, ref, watch} from "vue";
 import {
   accountList,
   accountAdd,
@@ -135,6 +128,7 @@ import {
   accountSetAllReceive,
   accountSetAsTop
 } from "@/request/account.js";
+import HumanCheck from '@/components/HumanCheck.vue'
 import {isEmail} from "@/utils/verify-utils.js";
 import {useSettingStore} from "@/store/setting.js";
 import {useAccountStore} from "@/store/account.js";
@@ -168,17 +162,17 @@ const accounts = reactive([])
 const noLoading = ref(false)
 const loading = ref(false)
 const followLoading = ref(false);
-const verifyShow = ref(false)
+const mailboxCheck = ref()
+const verifyShow = computed(() => {
+  const cfg = settingStore.settings
+  return cfg.addEmailVerify === 0 || (cfg.addEmailVerify === 2 && cfg.addVerifyOpen)
+})
 const setNameShow = ref(false)
 const setNameLoading = ref(false)
 const accountName = ref(null)
 const addRef = ref({})
 const scrollbarRef = ref(null)
 let account = null
-let turnstileId = null
-const botJsError = ref(false)
-let verifyToken = ''
-let verifyErrorCount = 0
 let first = true
 const addForm = reactive({
   email: '',
@@ -209,27 +203,6 @@ watch(() => settingStore.domainList, (list) => {
 const openSelect = () => {
   mySelect.value.toggleMenu()
 }
-
-window.onTurnstileError = (e) => {
-  if (verifyErrorCount >= 4) {
-    return
-  }
-  verifyErrorCount++
-  console.warn('人机验加载失败', e)
-  setTimeout(() => {
-    nextTick(() => {
-      if (!turnstileId) {
-        turnstileId = window.turnstile.render('.add-email-turnstile')
-      } else {
-        window.turnstile.reset(turnstileId);
-      }
-    })
-  }, 1500)
-};
-
-window.onTurnstileSuccess = (token) => {
-  verifyToken = token;
-};
 
 function getSkeletonRows() {
   if (accounts.length > 20) return skeletonRows = 20
@@ -407,49 +380,21 @@ function submit() {
     return
   }
 
-  if (!verifyToken && (settingStore.settings.addEmailVerify === 0 || (settingStore.settings.addEmailVerify === 2 && settingStore.settings.addVerifyOpen))) {
-    if (!verifyShow.value) {
-      verifyShow.value = true
-      nextTick(() => {
-        if (!turnstileId) {
-          try {
-            turnstileId = window.turnstile.render('.add-email-turnstile')
-          } catch (e) {
-            botJsError.value = true
-          }
-        } else {
-          window.turnstile.reset('.add-email-turnstile')
-        }
-      })
-    } else if (!botJsError.value) {
-      toast(t('botVerifyMsg'), 'error')
-    }
-    return;
-  }
+  if (addLoading.value) return
+  if (verifyShow.value && !mailboxCheck.value?.token) return toast(t('botVerifyMsg'), 'warning')
 
   addLoading.value = true
-  accountAdd(addForm.email + addForm.suffix, verifyToken).then(account => {
+  accountAdd(addForm.email + addForm.suffix, mailboxCheck.value?.token).then(account => {
     addLoading.value = false
     showAdd.value = false
     addForm.email = ''
     accounts.push(account)
-    verifyToken = ''
     settingStore.settings.addVerifyOpen = account.addVerifyOpen
     toast(t('addSuccessMsg'), 'success')
-    verifyShow.value = false
     userStore.refreshUserInfo()
   }).catch(res => {
-    if (res.code === 400) {
-      verifyToken = ''
-      if (turnstileId) {
-        window.turnstile.reset(turnstileId)
-      } else {
-        nextTick(() => {
-          turnstileId = window.turnstile.render('.add-email-turnstile')
-        })
-      }
-      verifyShow.value = true
-    }
+    if (res?.code === 428) settingStore.settings.addVerifyOpen = true
+    mailboxCheck.value?.reset()
     addLoading.value = false
   })
 }
@@ -687,18 +632,4 @@ path[fill="#ffdda1"] {
   }
 }
 
-/* ── Turnstile ── */
-.add-email-turnstile {
-  margin-top: 14px;
-}
-
-.turnstile-show {
-  opacity: 1;
-}
-
-.turnstile-hide {
-  opacity: 0;
-  pointer-events: none;
-  position: fixed;
-}
 </style>

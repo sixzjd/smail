@@ -77,6 +77,9 @@
               />
             </div>
 
+            <p v-if="loginError" role="alert" class="auth-error">{{ loginError }}</p>
+            <HumanCheck v-if="show === 'login' && loginRequired" ref="loginCheck"
+              :site-key="settingStore.settings.siteKey" action="login" />
             <s-button type="primary" block :loading="loginLoading" @click="submit">
               {{ $t('loginBtn') }}
             </s-button>
@@ -136,18 +139,9 @@
               <s-input v-model="registerForm.code" type="text" :placeholder="$t('regKeyOptional')" />
             </div>
 
-            <div
-              v-show="verifyShow"
-              class="register-turnstile"
-              :data-sitekey="settingStore.settings.siteKey"
-              data-callback="onTurnstileSuccess"
-              data-error-callback="onTurnstileError"
-              data-after-interactive-callback="loadAfter"
-              data-before-interactive-callback="loadBefore"
-            >
-              <span class="login-verify-error" v-if="botJsError">{{ $t('verifyModuleFailed') }}</span>
-            </div>
-
+            <p v-if="registerError" role="alert" class="auth-error">{{ registerError }}</p>
+            <HumanCheck v-if="show === 'register' && registrationRequired" ref="registerCheck"
+              :site-key="settingStore.settings.siteKey" action="register" />
             <s-button type="primary" block :loading="registerLoading" @click="submitRegister">
               {{ $t('regBtn') }}
             </s-button>
@@ -228,8 +222,9 @@
 </template>
 
 <script setup>
+import HumanCheck from '@/components/HumanCheck.vue'
 import router from "@/router";
-import {computed, nextTick, onMounted, reactive, ref, watch} from "vue";
+import {computed, onMounted, reactive, ref, watch} from "vue";
 import {login} from "@/request/login.js";
 import {register} from "@/request/login.js";
 import {websiteConfig} from "@/request/setting.js";
@@ -286,36 +281,20 @@ watch(domainList, (list) => {
     suffix.value = list[0]
   }
 })
-const verifyShow = ref(false)
-let verifyToken = ''
-let turnstileId = null
-let botJsError = ref(false)
-let verifyErrorCount = 0
-
-window.onTurnstileSuccess = (token) => {
-  verifyToken = token;
-};
-
-window.onTurnstileError = (e) => {
-  if (verifyErrorCount >= 4) {
-    return
-  }
-  verifyErrorCount++
-  console.warn('人机验加载失败', e)
-  setTimeout(() => {
-    nextTick(() => {
-      if (!turnstileId) {
-        turnstileId = window.turnstile.render('.register-turnstile')
-      } else {
-        window.turnstile.reset(turnstileId);
-      }
-    })
-  }, 1500)
-};
-
-window.loadAfter = () => {}
-
-window.loadBefore = () => {}
+const loginError = ref('')
+const registerError = ref('')
+function authMessage(error) {
+  if (typeof error?.code === 'number' && error.message) return error.message
+  return t(error?.code === 'ECONNABORTED' ? 'timeoutErrorMsg' : 'reqFailErrorMsg')
+}
+const loginCheck = ref()
+const registerCheck = ref()
+const loginRequired = ref(false)
+const registerChallenged = ref(false)
+const registrationRequired = computed(() => {
+  const cfg = settingStore.settings
+  return registerChallenged.value || cfg.registerVerify === 0 || (cfg.registerVerify === 2 && cfg.regVerifyOpen)
+})
 
 const loginOpacity = computed(() => {
   const opacity = settingStore.settings.loginOpacity
@@ -455,9 +434,19 @@ const submit = () => {
     return
   }
 
+  if (loginLoading.value) return
+  if (loginRequired.value && !loginCheck.value?.token) return toast(t('botVerifyMsg'), 'warning')
+  loginError.value = ''
   loginLoading.value = true
-  login(email, form.password).then(async data => {
+  login(email, form.password, loginCheck.value?.token).then(async data => {
     await saveToken(data.token)
+  }).catch(err => {
+    loginError.value = authMessage(err)
+    if (err?.code === 428) {
+      loginRequired.value = true
+      if (!settingStore.settings.siteKey) refreshWebsiteConfig()
+    }
+    loginCheck.value?.reset()
   }).finally(() => {
     loginLoading.value = false
   })
@@ -547,64 +536,39 @@ function submitRegister() {
 
   }
 
-  if (!verifyToken && (settingStore.settings.registerVerify === 0 || (settingStore.settings.registerVerify === 2 && settingStore.settings.regVerifyOpen))) {
-    if (!verifyShow.value) {
-      verifyShow.value = true
-      nextTick(() => {
-        if (!turnstileId) {
-          try {
-            turnstileId = window.turnstile.render('.register-turnstile')
-          } catch (e) {
-            botJsError.value = true
-          }
-        } else {
-          window.turnstile.reset('.register-turnstile')
-        }
-      })
-    } else if (!botJsError.value) {
-      toast(t('botVerifyMsg'), 'error')
-    }
-    return;
-  }
+  if (registerLoading.value) return
+  if (registrationRequired.value && !registerCheck.value?.token) return toast(t('botVerifyMsg'), 'warning')
 
+  registerError.value = ''
   registerLoading.value = true
 
   const form = {
     email,
     password: registerForm.password,
-    token: verifyToken,
+    token: registerCheck.value?.token,
     code: registerForm.code
   }
 
   register(form).then(({regVerifyOpen}) => {
+    loginError.value = ''
     show.value = 'login'
     registerForm.email = ''
     registerForm.password = ''
     registerForm.confirmPassword = ''
     registerForm.code = ''
-    registerLoading.value = false
-    verifyToken = ''
+    registerChallenged.value = false
     settingStore.settings.regVerifyOpen = regVerifyOpen
-    verifyShow.value = false
     toast(t('regSuccessMsg'), 'success')
-  }).catch(res => {
-
-    registerLoading.value = false
-
-    if (res.code === 400) {
-      verifyToken = ''
-      settingStore.settings.regVerifyOpen = true
-      if (turnstileId) {
-        window.turnstile.reset(turnstileId)
-      } else {
-        nextTick(() => {
-          turnstileId = window.turnstile.render('.register-turnstile')
-        })
-      }
-      verifyShow.value = true
-
+  }).catch(err => {
+    registerError.value = authMessage(err)
+    if (err?.code === 428) {
+      registerChallenged.value = true
+      if (!settingStore.settings.siteKey) refreshWebsiteConfig()
     }
-  });
+    registerCheck.value?.reset()
+  }).finally(() => {
+    registerLoading.value = false
+  })
 }
 
 </script>
@@ -727,6 +691,7 @@ function submitRegister() {
 }
 
 .login-brand-text strong {
+  color: var(--s-accent);
   font-weight: 700;
 }
 
@@ -815,6 +780,13 @@ function submitRegister() {
   margin: 0 0 4px;
 }
 
+.auth-error {
+  color: var(--s-danger);
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .login-form-lead {
   font-size: 14px;
   color: var(--s-muted, #7a7670);
@@ -891,16 +863,6 @@ function submitRegister() {
 
 .login-link:hover {
   color: var(--s-ink, #1a1a1a);
-}
-
-/* ── Turnstile ── */
-.register-turnstile {
-  margin-bottom: 18px;
-}
-
-.login-verify-error {
-  font-size: 12px;
-  color: var(--s-danger, #e53e3e);
 }
 
 /* ── Bind dialog grid ── */
